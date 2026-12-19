@@ -1,0 +1,5 @@
+{"description": "Hauptstadt Deutschlands", "fetched": "2026-12-01", "kind": "place", "label": "Berlin", "qid": "Q64"}
+{"fetched": "2026-12-01", "kind": null, "label": "Selbststraße", "qid": "Q100"}
+{"fetched": "2026-12-01", "label": "Goethestraße", "named_after": ["Q5879"], "qid": "Q200"}
+{"born": 1749, "died": 1832, "fetched": "2026-12-01", "gender": "m", "kind": "person", "label": "Johann Wolfgang von Goethe", "qid": "Q5879", "wiki": "https://de.wikipedia.org/wiki/Johann_Wolfgang_von_Goethe"}
+{"born": 1871, "died": 1919, "fetched": "2026-12-01", "gender": "f", "kind": "person", "label": "Rosa Luxemburg", "qid": "Q7231"}

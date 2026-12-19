@@ -1,0 +1,76 @@
+# Generic part of a street name ("Grundwort"): "Straße" in "Eisenbahnstraße", "Allee" in
+# "Karl-Marx-Allee". The longest matching ending wins; case does not matter. A mapping entry
+# (`variant: generic`) folds spellings into one generic.
+#
+# Names without a generic that start with a preposition ("Unter den Linden") get the generic
+# `präposition`; all others `sonstige`. The words are data, so they stay German.
+
+generics:
+  - straße
+  - strasse: straße
+  - str.: straße
+  - allee
+  - chaussee
+  - damm
+  - platz
+  - weg
+  - pfad
+  - steig
+  - stieg
+  - gasse
+  - zeile
+  - promenade
+  - ring
+  - ufer
+  - brücke
+  - steg
+  - graben
+  - markt
+  - anger
+  - winkel
+  - bogen
+  - hof
+  - garten
+  - park
+  - insel
+  - berg
+  - tor
+  - kehre
+  - aue
+  - grund
+  - heide
+  - siedlung
+  - wall
+  - tunnel
+  - rampe
+  - plan
+  - kai
+  - höhe
+  - feld
+  - gang
+  - pfuhl
+  - stück
+  - dreieck
+  - kreuz
+  - wiese
+  - ecke
+
+prepositions:
+  - Am
+  - An
+  - Auf
+  - Im
+  - In
+  - Zum
+  - Zur
+  - Hinter
+  - Unter
+  - Vor
+  - Über
+  - Bei
+  - Beim
+  - Neben
+  - Alt-
+  - Alte
+  - Alter
+  - Altes
