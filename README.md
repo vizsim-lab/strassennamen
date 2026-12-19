@@ -1,0 +1,115 @@
+# Straßennamen – street names on a map
+
+How many streets in Berlin are called "Berliner Straße"? Which names occur most often, how many
+streets are named after women, and after whom exactly? The map shows every named street of a
+region, coloured by how often its name occurs, by the generic part of the name (-straße, -weg,
+-platz, …), by the gender of the person it is named after or by the kind of namesake.
+
+**[To the map →](https://vizsim-lab.github.io/strassennamen/)** (after the first deploy)
+
+The user interface is German; code, comments and docs are English. Berlin comes first, other
+German states follow once the pipeline has proven itself.
+
+## What the map shows
+
+- **Search** by name (contains, starts with, exact). "Berliner Str." finds "Berliner Straße";
+  umlauts and ß can be typed as ae, oe, ue and ss. Each hit says how many streets carry the name
+  and where.
+- **Name card**: all streets with that name, their district and length, and the namesake from
+  Wikidata (description, life dates, occupation, Wikipedia article).
+- **Colouring**: number of streets with the same name · generic part · gender of the namesake ·
+  kind of namesake (person, place, water, nature, event, organisation, structure).
+- **Analysis**: names used most often, generic parts, share of streets named after women per
+  district, coverage of namesakes, and the pipeline's checks.
+- **Links** to every view (search, name, street, colouring and map position are in the URL).
+
+## Terms
+
+- **Street** (Straßenzug): all OSM ways with the same name that touch or lie at most 50 m apart
+  (dual carriageways, gaps at squares and bridges). One name can have several streets, in
+  different districts or in the same one.
+- A street belongs to the region if at least half of its length lies inside its boundary, and to
+  the district and locality with the largest share of its length.
+- **Counts** include roads, streets and squares. Named footways, paths and park ways are on the
+  map (switch in the legend) but not counted.
+- **Namesake**: OSM tag `name:etymology:wikidata`; if missing, "named after" (P138) of the
+  street's own Wikidata item (`wikidata` tag). Gender, kind, life dates and occupations come from
+  Wikidata. Whatever is missing there is missing here – corrections belong in OSM or Wikidata.
+
+## How it works
+
+```
+Geofabrik extract ─ osmium tags-filter ─ pyosmium ─ streets ─ areas ─ Wikidata ─ names.json
+  (berlin-latest)   (highways, squares,  (named     (merge   (district, (namesakes,   stats.json
+                     boundaries)          ways)      ways)    locality)  cached)       streets.pmtiles
+                                                                                        │
+     release asset data-berlin.tar.gz ◄─ workflow "Build data" (monthly, by hand) ◄─────┘
+                    │
+                    └─► CI: typecheck, unit + browser tests, Vite build ─► GitHub Pages
+```
+
+- **`pipeline/`** – uv package `strassennamen` (Python): `fetch` downloads the extract, `build`
+  merges ways into streets and assigns areas and namesakes, `site` writes the map data to
+  `public/data/` and compares them with the published state. Config in `pipeline/config/`
+  (regions, road classes, generic parts, namesake categories).
+- **Map data** are not in git: the workflow "Build data" publishes them as release asset
+  `data-<region>.tar.gz` (release `data-<region>`). If streets or names drop by more than 2 % or an
+  area disappears, nothing is published ("LOSS") and the site keeps its state.
+- **Frontend** – TypeScript, Vite, MapLibre GL JS (not bundled, loaded via import map) and
+  PMTiles; one vector tile layer with all streets, names and namesakes in `names.json`.
+
+## Development
+
+Requirements: [uv](https://docs.astral.sh/uv/), Node.js 22.18 or newer, pnpm (version pinned in
+`package.json`), optionally [osmium-tool](https://osmcode.org/osmium-tool/) (faster).
+
+```sh
+# map data: build them …
+cd pipeline
+uv sync
+uv run strassennamen fetch --region berlin   # about 100 MB
+uv run strassennamen build --region berlin   # streets, areas, Wikidata
+uv run strassennamen site --region berlin    # -> ../public/data/
+cd ..
+# … or take the published ones
+gh release download data-berlin --pattern data-berlin.tar.gz
+mkdir -p public/data && tar -xzf data-berlin.tar.gz -C public/data
+
+# map
+pnpm install
+pnpm dev
+```
+
+Tests:
+
+```sh
+cd pipeline && uv run ruff check && uv run pytest && cd ..
+pnpm typecheck
+pnpm test:unit
+pnpm build && pnpm test:web    # Playwright, with the fixture data in tests/web/fixtures/
+```
+
+The browser tests never use the real data: `tests/web/fixtures/data/` is built from the small OSM
+file `pipeline/tests/fixtures/mini.opl` (`uv run python tools/web_fixture.py` in `pipeline/`).
+
+## Adding a region
+
+1. Add it to `pipeline/config/regions.yaml` (extract URL, outer boundary, area levels).
+2. Add its code to the `region` options in `.github/workflows/data.yml` and to `REGIONS` in
+   `.github/workflows/ci.yml`.
+3. Run "Build data" for it by hand – first on a branch (preview: pre-release `preview-<branch>`),
+   then on main.
+
+## Background
+
+Idea and questions from [vizsim/osm_analyse_strassennamen](https://github.com/vizsim/osm_analyse_strassennamen)
+(Jupyter notebook); pipeline, workflows and design follow
+[vizsim-lab/zaehlkarte](https://github.com/vizsim-lab/zaehlkarte). Related:
+[EqualStreetNames](https://equalstreetnames.org/), which maps the gender of namesakes in many
+cities.
+
+## Licence
+
+- **Code:** AGPL-3.0-or-later.
+- **Data:** streets © OpenStreetMap contributors (ODbL); namesakes from Wikidata (CC0).
+- Base map © OpenStreetMap contributors, OpenFreeMap.

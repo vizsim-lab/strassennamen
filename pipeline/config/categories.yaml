@@ -1,0 +1,34 @@
+# How namesakes from Wikidata are classified. Every rule is readable and editable here.
+#
+# kinds:  kind of namesake via "instance of" (P31) and "subclass of" (P279*). The first kind in this
+#         order that matches wins.
+# gender: "sex or gender" (P21) to the codes used in the map: f, m, x (all other values).
+
+kinds:
+  person:
+    - Q5            # human
+  place:
+    - Q486972       # human settlement
+    - Q56061        # administrative territorial entity
+    - Q82794        # geographic region
+  water:
+    - Q4022         # river
+    - Q23397        # lake
+    - Q355304       # watercourse
+    - Q15324        # body of water
+  nature:
+    - Q16521        # taxon
+    - Q8502         # mountain
+  event:
+    - Q1190554      # occurrence
+    - Q1656682      # event
+  organisation:
+    - Q43229        # organisation
+  structure:
+    - Q811979       # architectural structure
+
+gender:
+  Q6581072: f       # female
+  Q1052281: f       # trans woman
+  Q6581097: m       # male
+  Q2449503: m       # trans man

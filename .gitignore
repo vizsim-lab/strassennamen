@@ -1,0 +1,23 @@
+# Node / Vite
+node_modules/
+dist/
+dist-test/
+test-results/
+playwright-report/
+
+# Map data: built by the "Build data" workflow, shipped as a release asset
+public/data/
+
+# Pipeline
+pipeline/.venv/
+pipeline/data/
+# Wikidata cache: kept in the release (wikidata.jsonl.gz), not in git
+pipeline/cache/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/

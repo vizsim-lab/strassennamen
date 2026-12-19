@@ -1,0 +1,27 @@
+{
+  "name": "strassennamen",
+  "private": true,
+  "description": "Straßennamenkarte: map, search and analyses of street names from OpenStreetMap and Wikidata.",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "packageManager": "pnpm@10.28.0",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "typecheck": "tsc --noEmit",
+    "test:unit": "vitest run",
+    "test:web": "playwright test"
+  },
+  "dependencies": {
+    "maplibre-gl": "6.23.0",
+    "pmtiles": "4.5.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/node": "^24.19.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}

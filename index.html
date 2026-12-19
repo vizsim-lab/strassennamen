@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Straßennamen – wie oft, wonach, wo</title>
+    <meta
+      name="description"
+      content="Karte der Straßennamen aus OpenStreetMap und Wikidata: Suche, Mehrfachnamen, Namensgeber und Auswertungen."
+    />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <div id="map" role="region" aria-label="Karte"></div>
+
+    <section id="search" class="panel search-panel" aria-label="Suche">
+      <div class="search-row">
+        <svg class="search-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+          <circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2" />
+          <path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+        </svg>
+        <input
+          id="search-input"
+          type="search"
+          placeholder="Straßenname suchen …"
+          autocomplete="off"
+          spellcheck="false"
+          aria-label="Straßenname suchen"
+        />
+        <button id="search-clear" type="button" class="icon-button" aria-label="Suche leeren" hidden>×</button>
+      </div>
+      <div id="search-modes" class="chips chips--small" role="group" aria-label="Suchart"></div>
+      <div id="search-results" class="search-results" hidden></div>
+    </section>
+
+    <aside id="side" class="panel side-panel" aria-live="polite" hidden></aside>
+
+    <aside id="legend" class="panel legend" aria-label="Legende">
+      <header class="legend-head">
+        <div class="legend-title">
+          <img src="./favicon.svg" alt="" width="26" height="26" />
+          <div>
+            <h1>Straßennamen</h1>
+            <p id="legend-sub" class="legend-sub"></p>
+          </div>
+        </div>
+        <button
+          id="legend-toggle"
+          type="button"
+          class="icon-button toggle"
+          aria-expanded="true"
+          aria-controls="legend-body"
+          aria-label="Legende ein- oder ausklappen"
+        >
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+            <path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+          </svg>
+        </button>
+      </header>
+      <div id="legend-body" class="legend-body">
+        <div class="section-title">Färbung</div>
+        <div id="theme-chips" class="chips" role="group" aria-label="Thema der Färbung"></div>
+        <p id="theme-hint" class="muted small"></p>
+        <ul id="legend-items" class="legend-items"></ul>
+        <label class="check">
+          <input id="toggle-paths" type="checkbox" />
+          <span>benannte Fuß- und Parkwege zeigen</span>
+        </label>
+        <div class="divider"></div>
+        <button id="open-analysis" type="button" class="link-button">Auswertung ›</button>
+        <p id="legend-foot" class="legend-foot"></p>
+      </div>
+    </aside>
+
+    <div id="message" class="message" role="status" hidden></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

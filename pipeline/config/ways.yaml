@@ -1,0 +1,39 @@
+# Which named OSM ways enter the map, and in which class.
+#
+# street: roads and pedestrian zones – the basis of all counts.
+# square: squares (place=square, or areas with highway=pedestrian + area=yes).
+# path:   named footways, cycleways, park and field paths, service roads – a separate layer that
+#         can be switched off.
+#
+# A street is `street` as soon as one of its ways is `street`; otherwise `square`, otherwise `path`.
+
+highway:
+  street:
+    - motorway
+    - motorway_link
+    - trunk
+    - trunk_link
+    - primary
+    - primary_link
+    - secondary
+    - secondary_link
+    - tertiary
+    - tertiary_link
+    - unclassified
+    - residential
+    - living_street
+    - pedestrian
+    - road
+    - busway
+  path:
+    - service
+    - footway
+    - path
+    - cycleway
+    - bridleway
+    - steps
+    - track
+
+place:
+  square:
+    - square

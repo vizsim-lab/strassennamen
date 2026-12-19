@@ -1,0 +1,28 @@
+# Regions of the street name map. The key is the region code (file names, release `data-<code>`,
+# folder public/data/<code>/).
+#
+# pbf:           raw data (Geofabrik extract); downloaded again only when it has changed.
+# boundary:      outer boundary of the region (OSM relation, boundary=administrative). Streets with
+#                less than `min_share` of their length inside are dropped.
+# levels:        areas each street is assigned to, by the largest share of its length. `title` is the
+#                label shown in the map.
+# gap_m:         parts with the same name up to this distance apart form one street (dual
+#                carriageways, small gaps at squares and bridges).
+# raster_cell_m: cell size of the raster used to assign streets to areas.
+
+berlin:
+  name: Berlin
+  pbf: https://download.geofabrik.de/europe/germany/berlin-latest.osm.pbf
+  boundary:
+    admin_level: 4
+    name: Berlin
+  levels:
+    - field: district
+      title: Bezirk
+      admin_level: 9
+    - field: locality
+      title: Ortsteil
+      admin_level: 10
+  min_share: 0.5
+  gap_m: 50
+  raster_cell_m: 20

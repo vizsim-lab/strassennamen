@@ -1,0 +1,131 @@
+# CI: pipeline (ruff + pytest), frontend (typecheck, unit and browser tests, Vite build) and – only
+# on main – the deploy to GitHub Pages. Pattern from vizsim-lab/zaehlkarte.
+#
+# Deploy: Pages serves exactly the dist/ that the web job built and tested. Requires repo
+# settings -> Pages -> Source "GitHub Actions".
+#
+# Map data are not in git but release assets (workflow "Build data"): data-<region>.tar.gz in the
+# release data-<region>. On main they are fetched before the build. If a release exists but its
+# asset cannot be fetched, the run fails and nothing is deployed: Pages replaces the whole site,
+# which would otherwise lose a region because one download failed. A region without a release
+# yet (never built) is skipped; without any data there is no deploy.
+# The browser tests always run with the fixture data (tests/web/fixtures/data/), never the real
+# data, so they do not depend on OSM changes.
+#
+# Runner pinned to ubuntu-24.04 (as in the Zählkarte): `playwright install --with-deps` needs a
+# Playwright version that knows the runner's Ubuntu release.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  # regions on the site, separated by spaces (codes from pipeline/config/regions.yaml)
+  REGIONS: berlin
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  pipeline:
+    name: Pipeline (ruff + pytest)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: pipeline
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.1.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: pipeline/uv.lock
+      - run: uv sync --locked
+      - run: uv run ruff check
+      - run: uv run pytest
+
+  web:
+    name: Frontend (build + tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      deploy: ${{ steps.data.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6  # version from "packageManager" in package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test:unit
+      - name: Fetch map data
+        id: data
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          manifests=()
+          for region in $REGIONS; do
+            dir="$RUNNER_TEMP/data/$region"
+            mkdir -p "$dir"
+            if gh release download "data-$region" --repo "${{ github.repository }}" --pattern "data-$region.tar.gz" --dir "$dir"; then
+              tar -xzf "$dir/data-$region.tar.gz" -C "$dir"
+              mkdir -p public/data
+              cp -R "$dir/$region" public/data/
+              manifests+=("$dir/manifest.json")
+              osm=$(jq -r --arg r "$region" '.regions[$r].osm_timestamp // "unknown"' "$dir/manifest.json")
+              echo "Map data $region: OSM as of $osm, $(du -sh "$dir/$region" | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
+            elif gh release view "data-$region" --repo "${{ github.repository }}" > /dev/null 2>&1; then
+              echo "::error title=Map data missing::data-$region/data-$region.tar.gz not fetched – no deploy, the site keeps its state. Rerun the job."
+              exit 1
+            else
+              echo "::notice title=No data for $region::Release data-$region does not exist yet – run the workflow \"Build data\"."
+            fi
+          done
+          if [ ${#manifests[@]} -eq 0 ]; then
+            echo "No map data published yet – not deployed." >> "$GITHUB_STEP_SUMMARY"
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # one manifest for all regions; version, default and licences from the first
+          jq -s '.[0] + {regions: (map(.regions) | add)}' "${manifests[@]}" > public/data/manifest.json
+          echo "deploy=true" >> "$GITHUB_OUTPUT"
+      - run: pnpm build
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:web
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && failure() }}
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+      - uses: actions/upload-pages-artifact@v5
+        if: steps.data.outputs.deploy == 'true'
+        with:
+          path: dist/
+
+  deploy:
+    name: Deploy (GitHub Pages)
+    needs: web
+    if: needs.web.outputs.deploy == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
