@@ -5,10 +5,10 @@
 # settings -> Pages -> Source "GitHub Actions".
 #
 # Map data are not in git but release assets (workflow "Build data"): data-<region>.tar.gz in the
-# release data-<region>. On main they are fetched before the build. If a release exists but its
-# asset cannot be fetched, the run fails and nothing is deployed: Pages replaces the whole site,
-# which would otherwise lose a region because one download failed. A region without a release
-# yet (never built) is skipped; without any data there is no deploy.
+# release data-<region>. On main they are fetched before the build. If an asset is published but
+# cannot be fetched, the run fails and nothing is deployed: Pages replaces the whole site, which
+# would otherwise lose a region because one download failed. A region without the asset yet
+# (never built) is skipped; without any data there is no deploy.
 # The browser tests always run with the fixture data (tests/web/fixtures/data/), never the real
 # data, so they do not depend on OSM changes.
 #
@@ -75,21 +75,34 @@ jobs:
         run: |
           manifests=()
           for region in $REGIONS; do
+            asset="data-$region.tar.gz"
             dir="$RUNNER_TEMP/data/$region"
             mkdir -p "$dir"
-            if gh release download "data-$region" --repo "${{ github.repository }}" --pattern "data-$region.tar.gz" --dir "$dir"; then
-              tar -xzf "$dir/data-$region.tar.gz" -C "$dir"
-              mkdir -p public/data
-              cp -R "$dir/$region" public/data/
-              manifests+=("$dir/manifest.json")
-              osm=$(jq -r --arg r "$region" '.regions[$r].osm_timestamp // "unknown"' "$dir/manifest.json")
-              echo "Map data $region: OSM as of $osm, $(du -sh "$dir/$region" | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
-            elif gh release view "data-$region" --repo "${{ github.repository }}" > /dev/null 2>&1; then
-              echo "::error title=Map data missing::data-$region/data-$region.tar.gz not fetched – no deploy, the site keeps its state. Rerun the job."
+            # not built yet (no release, or a release without the asset): skip the region;
+            # published but not fetched: no deploy
+            if ! release=$(gh api "repos/${{ github.repository }}/releases/tags/data-$region" 2> "$dir/error.txt"); then
+              if grep -q "HTTP 404" "$dir/error.txt"; then
+                echo "::notice title=No data for $region::Release data-$region does not exist yet – run the workflow \"Build data\"."
+                continue
+              fi
+              echo "::error title=Map data missing::Release data-$region not readable – no deploy, the site keeps its state. Rerun the job."
+              cat "$dir/error.txt"
               exit 1
-            else
-              echo "::notice title=No data for $region::Release data-$region does not exist yet – run the workflow \"Build data\"."
             fi
+            if ! jq -e --arg a "$asset" 'any(.assets[]; .name == $a)' <<< "$release" > /dev/null; then
+              echo "::notice title=No data for $region::$asset not published yet – run the workflow \"Build data\"."
+              continue
+            fi
+            if ! gh release download "data-$region" --repo "${{ github.repository }}" --pattern "$asset" --dir "$dir"; then
+              echo "::error title=Map data missing::data-$region/$asset not fetched – no deploy, the site keeps its state. Rerun the job."
+              exit 1
+            fi
+            tar -xzf "$dir/$asset" -C "$dir"
+            mkdir -p public/data
+            cp -R "$dir/$region" public/data/
+            manifests+=("$dir/manifest.json")
+            osm=$(jq -r --arg r "$region" '.regions[$r].osm_timestamp // "unknown"' "$dir/manifest.json")
+            echo "Map data $region: OSM as of $osm, $(du -sh "$dir/$region" | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
           done
           if [ ${#manifests[@]} -eq 0 ]; then
             echo "No map data published yet – not deployed." >> "$GITHUB_STEP_SUMMARY"
