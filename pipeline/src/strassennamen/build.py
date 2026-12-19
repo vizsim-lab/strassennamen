@@ -73,7 +73,8 @@ def build(region: Region, paths: Paths, pbf: Path, *, offline: bool = False) -> 
         if s.etymology:
             source[s.id] = "osm"
             continue
-        named_after = [q for item in s.wikidata for q in cache.get(item, {}).get("named_after", [])]
+        named_after = [q for item in s.wikidata
+                       for q in cache.get(wikidata.resolve(cache, item), {}).get("named_after", [])]
         if named_after:
             s.etymology = list(dict.fromkeys(named_after))
             source[s.id] = "p138"
@@ -81,6 +82,8 @@ def build(region: Region, paths: Paths, pbf: Path, *, offline: bool = False) -> 
     if new:
         cache, lines = wikidata.update(new | qids, cache_path, offline=offline)
         report += lines[1:]
+    for s, _ in kept:  # merged Wikidata items -> their target
+        s.etymology = list(dict.fromkeys(wikidata.resolve(cache, q) for q in s.etymology))
     if self_refs:
         report.append(f"CHECK namesake is the street itself: {len(self_refs)} "
                       f"({', '.join(sorted(self_refs)[:10])})")
