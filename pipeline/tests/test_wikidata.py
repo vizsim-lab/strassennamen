@@ -1,8 +1,11 @@
 import http.client
 import io
 import json
+import time
 import urllib.error
 from datetime import date
+
+import pytest
 
 from strassennamen import wikidata
 
@@ -172,3 +175,22 @@ def test_fetch_retries_a_dropped_connection(monkeypatch):
     monkeypatch.setattr(wikidata.time, "sleep", lambda _: None)
     assert wikidata.fetch_sparql("SELECT ?x WHERE {}") == {"results": {"bindings": []}}
     assert answers == []
+
+
+def test_deadline_stops_before_the_next_batch(tmp_path):
+    path = tmp_path / "wikidata.jsonl"
+    with pytest.raises(wikidata.Incomplete, match="2 of 2 items not fetched"):
+        wikidata.update(["Q64", "Q7231"], path, today=date(2026, 12, 19), log=lambda _: None,
+                        fetch=fake_fetch([]), deadline=time.monotonic() - 1)
+
+
+def test_refreshes_are_spread_by_item_number(tmp_path):
+    path = tmp_path / "wikidata.jsonl"
+    fetched = "2026-06-22"  # 180 days before today
+    wikidata.save_cache(path, {q: {"qid": q, "label": q, "fetched": fetched}
+                               for q in ("Q60", "Q119")})
+    asked: list[str] = []
+    wikidata.update(["Q60", "Q119"], path, today=date(2026, 12, 19), fetch=fake_fetch(asked),
+                    log=lambda _: None)
+    # Q60: 60 % 60 = 0 -> kept for 180 days; Q119: 119 % 60 = 59 -> after 121 days
+    assert values(asked[0]) == ["wd:Q119"]

@@ -15,6 +15,13 @@ to the configured top classes in a separate, small query.
 A batch that still fails with a server error (500: query timeout, or a dropped connection) is
 split in halves, down to single items; an item that fails on its own is skipped and fetched again
 in the next run. Merged items (redirects, `owl:sameAs`) are followed to their target.
+
+The public endpoint allows a client about 60 s of query time per minute and answers 429 with a
+two-minute wait when a client keeps it busy. After each query the client therefore pauses for half
+the query's duration. The first run for Berlin fetches about 10,000 items (half an hour or more);
+later runs only new items and items older than `max_age_days`, spread over two months by item
+number so that they do not all expire in the same run. With a `deadline`, fetching stops in time,
+the cache keeps what was fetched, and `Incomplete` tells the caller to run again.
 """
 
 from __future__ import annotations
@@ -35,8 +42,9 @@ from strassennamen.config import load_yaml
 
 ENDPOINT = "https://query.wikidata.org/sparql"
 USER_AGENT = "strassennamen-pipeline/0.1 (https://github.com/vizsim-lab/strassennamen)"
-BATCH = 200  # items per query
-CLASS_BATCH = 200  # classes per query
+BATCH = 100  # items per query
+CLASS_BATCH = 50  # classes per query (walking up the class hierarchy is the costly part)
+SPREAD_DAYS = 60  # items expire between max_age_days - SPREAD_DAYS and max_age_days
 MAX_FAILED = 20  # items that may fail on their own before the run stops
 LANGUAGES = "de,mul,en"  # label fallback; "mul": labels that are the same in all languages
 # statements fetched for every item -> field in the cache
@@ -51,6 +59,10 @@ _YEAR = re.compile(r"^([+-]?\d+)-")
 
 Fetch = Callable[[str], dict]
 Log = Callable[[str], None]
+
+
+class Incomplete(RuntimeError):
+    """The deadline came before all items were fetched; the cache keeps the fetched ones."""
 
 
 def _stderr(message: str) -> None:
@@ -238,6 +250,7 @@ def fetch_sparql(query: str, attempts: int = 4) -> dict:
                 result = json.load(response)
             if (took := time.monotonic() - started) > 20:
                 _stderr(f"Wikidata: slow query ({took:.0f} s, {ids} ids)")
+            time.sleep(max(1.0, took / 2))  # stay below the endpoint's time budget
             return result
         except urllib.error.HTTPError as e:
             last = attempt == attempts - 1 or (e.code == 500 and attempt >= 1)
@@ -302,14 +315,20 @@ def update(
     today: date | None = None,
     fetch: Fetch = fetch_sparql,
     log: Log = _stderr,
+    deadline: float | None = None,
 ) -> tuple[dict[str, dict], list[str]]:
-    """Fetch missing and stale items, and the targets of merged items. -> (cache, report)."""
+    """Fetch missing and stale items, and the targets of merged items. -> (cache, report).
+    `deadline`: time.monotonic() value after which no new batch starts (raises Incomplete)."""
     today = today or date.today()
-    oldest = (today - timedelta(days=max_age_days)).isoformat()
     cache = load_cache(cache_path)
 
     def stale(qid: str) -> bool:
-        return qid not in cache or cache[qid].get("fetched", "") < oldest
+        if qid not in cache:
+            return True
+        max_age = max_age_days
+        if max_age_days > SPREAD_DAYS:
+            max_age -= _number(qid) % SPREAD_DAYS
+        return cache[qid].get("fetched", "") < (today - timedelta(days=max_age)).isoformat()
 
     wanted = sorted(set(qids), key=_number)
     todo = [q for q in wanted if stale(q)]
@@ -340,6 +359,10 @@ def update(
 
     for _round in range(3):  # later rounds: targets of merged items
         for i in range(0, len(todo), BATCH):
+            if deadline is not None and time.monotonic() > deadline:
+                left = sum(1 for q in wanted if stale(q))
+                raise Incomplete(f"Wikidata: time is up, {left} of {len(wanted)} items not fetched "
+                                 "yet – run again, the cache keeps the fetched ones")
             fresh = _split_on_timeout(todo[i : i + BATCH], items, failed, log)
             new_classes = sorted({c for it in fresh.values() for c in it.get("classes", [])}
                                  - set(class_tops), key=_number)
@@ -353,8 +376,6 @@ def update(
                 fetched.append(qid)
             save_cache(cache_path, cache)
             log(f"Wikidata: {min(i + BATCH, len(todo))}/{len(todo)} fetched")
-            if fetch is fetch_sparql:
-                time.sleep(1)  # be gentle with the public endpoint
         targets = {cache[q]["redirect"] for q in todo if "redirect" in cache.get(q, {})}
         todo = sorted((t for t in targets if stale(t)), key=_number)
         if not todo:

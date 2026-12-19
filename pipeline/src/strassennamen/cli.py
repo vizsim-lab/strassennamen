@@ -8,7 +8,7 @@ from typing import Annotated
 import typer
 
 from strassennamen import build as build_step
-from strassennamen import check, download, site
+from strassennamen import check, download, site, wikidata
 from strassennamen.config import Paths, load_region
 
 app = typer.Typer(add_completion=False, no_args_is_help=True)
@@ -36,11 +36,20 @@ def build(
     offline: Annotated[
         bool, typer.Option(help="do not query Wikidata, use the cache only")
     ] = False,
+    wikidata_minutes: Annotated[
+        float, typer.Option(help="stop the Wikidata queries after this many minutes (0: no limit)")
+    ] = 0,
 ) -> None:
     """OSM -> streets with areas and namesakes (data/interim/<region>/streets.json)."""
     r = load_region(region)
     paths = Paths.for_region(region)
-    for line in build_step.build(r, paths, pbf or _pbf(region, paths), offline=offline):
+    try:
+        lines = build_step.build(r, paths, pbf or _pbf(region, paths), offline=offline,
+                                 wikidata_minutes=wikidata_minutes or None)
+    except wikidata.Incomplete as e:
+        print(f"ERROR {e}")
+        raise typer.Exit(3) from e
+    for line in lines:
         print(line)
 
 

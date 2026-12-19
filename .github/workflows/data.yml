@@ -15,7 +15,8 @@
 # 180 days) and kept in the release as wikidata.jsonl.gz – the Actions cache expires after seven
 # days without access, too short for a monthly run. The cache is kept even when a run fails, so
 # the next run goes on where this one stopped (the first run fetches about 10,000 items for
-# Berlin).
+# Berlin and takes about 40 minutes; later runs only new items and items due for a refresh). If the
+# Wikidata time budget (80 minutes) runs out, the run fails with "time is up" – start it again.
 #
 # Steps run with `shell: bash` (set -eo pipefail): an error before `| tee` fails the step.
 name: Build data
@@ -55,7 +56,7 @@ defaults:
 jobs:
   data:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.1.0
@@ -99,7 +100,9 @@ jobs:
         run: uv sync --locked && uv run strassennamen fetch --region "$REGION" | tee "$RUNNER_TEMP/report.txt"
       - name: Build streets
         working-directory: pipeline
-        run: uv run strassennamen build --region "$REGION" | tee -a "$RUNNER_TEMP/report.txt"
+        # the Wikidata queries stop after 80 minutes (first run for Berlin: about 40), well before
+        # the job's timeout, so that the next step can keep the cache
+        run: uv run strassennamen build --region "$REGION" --wikidata-minutes 80 | tee -a "$RUNNER_TEMP/report.txt"
       - name: Build map data
         working-directory: pipeline
         run: |
