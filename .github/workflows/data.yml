@@ -13,7 +13,9 @@
 #
 # Wikidata: the items of the namesakes are cached (pipeline/cache/wikidata.jsonl, refreshed after
 # 180 days) and kept in the release as wikidata.jsonl.gz – the Actions cache expires after seven
-# days without access, too short for a monthly run.
+# days without access, too short for a monthly run. The cache is kept even when a run fails, so
+# the next run goes on where this one stopped (the first run fetches about 10,000 items for
+# Berlin).
 #
 # Steps run with `shell: bash` (set -eo pipefail): an error before `| tee` fails the step.
 name: Build data
@@ -116,16 +118,21 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
             exit "$status"
           fi
+      - name: Keep the Wikidata cache
+        if: ${{ !cancelled() && hashFiles('pipeline/cache/wikidata.jsonl') != '' }}
+        run: |
+          gzip -c pipeline/cache/wikidata.jsonl > "$RUNNER_TEMP/wikidata.jsonl.gz"
+          gh release upload "$RELEASE" --clobber "$RUNNER_TEMP/wikidata.jsonl.gz"
+          echo "Wikidata cache kept in $RELEASE: $(wc -l < pipeline/cache/wikidata.jsonl) items" >> "$GITHUB_STEP_SUMMARY"
       - name: Tests
         working-directory: pipeline
         run: uv run pytest -q
       - name: Upload as release assets
         run: |
           tar -czf "$RUNNER_TEMP/data-$REGION.tar.gz" -C public/data manifest.json "$REGION"
-          gzip -c pipeline/cache/wikidata.jsonl > "$RUNNER_TEMP/wikidata.jsonl.gz"
           cp "$RUNNER_TEMP/report.txt" "$RUNNER_TEMP/report-$REGION.txt"
           gh release upload "$RELEASE" --clobber \
-            "$RUNNER_TEMP/data-$REGION.tar.gz" "$RUNNER_TEMP/report-$REGION.txt" "$RUNNER_TEMP/wikidata.jsonl.gz"
+            "$RUNNER_TEMP/data-$REGION.tar.gz" "$RUNNER_TEMP/report-$REGION.txt"
           {
             echo "Map data for $REGION built ($(du -h "$RUNNER_TEMP/data-$REGION.tar.gz" | cut -f1) packed), release $RELEASE."
             echo '```'

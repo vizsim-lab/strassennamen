@@ -12,13 +12,14 @@ over all instances of the top classes. The kind of an item is therefore found in
 direct classes (P31) come with the other statements, the superclasses (P279*) of those classes up
 to the configured top classes in a separate, small query.
 
-A batch that still fails with a server error (500: query timeout) is split in halves, down to
-single items; an item that fails on its own is skipped and fetched again in the next run.
-Merged items (redirects, `owl:sameAs`) are followed to their target.
+A batch that still fails with a server error (500: query timeout, or a dropped connection) is
+split in halves, down to single items; an item that fails on its own is skipped and fetched again
+in the next run. Merged items (redirects, `owl:sameAs`) are followed to their target.
 """
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import sys
@@ -97,13 +98,20 @@ def statements_query(qids: Iterable[str]) -> str:
 
 
 def labels_query(qids: Iterable[str]) -> str:
-    return f"""SELECT ?item ?label ?description ?article WHERE {{
+    return f"""SELECT ?item ?label ?description WHERE {{
   VALUES ?item {{ {_values(qids)} }}
-  OPTIONAL {{ ?article schema:about ?item ; schema:isPartOf <https://de.wikipedia.org/> . }}
   SERVICE wikibase:label {{
     bd:serviceParam wikibase:language "{LANGUAGES}" .
     ?item rdfs:label ?label ; schema:description ?description .
   }}
+}}"""
+
+
+def sitelinks_query(qids: Iterable[str]) -> str:
+    """The German Wikipedia article: a plain join from the items, no OPTIONAL."""
+    return f"""SELECT ?item ?article WHERE {{
+  VALUES ?item {{ {_values(qids)} }}
+  ?article schema:about ?item ; schema:isPartOf <https://de.wikipedia.org/> .
 }}"""
 
 
@@ -150,8 +158,8 @@ def parse_statements(response: dict) -> dict[str, dict[str, list[str]]]:
 
 
 def parse_labels(response: dict) -> dict[str, dict[str, str]]:
-    """-> {qid: {"label", "description", "article"}}; the label service returns the id itself
-    when an item has no label."""
+    """-> {qid: {"label", "description", "article"}} from the label or the sitelink query; the
+    label service returns the id itself when an item has no label."""
     out: dict[str, dict[str, str]] = {}
     for row in _rows(response):
         item = _ids([_value(row, "item")])
@@ -208,31 +216,51 @@ def kind_of(classes: Iterable[str], tops: dict[str, set[str]], kinds: dict[str, 
 
 # --- fetching --------------------------------------------------------------------------------
 
+RETRY_HTTP = (429, 500, 502, 503, 504)
+# the connection dropped or broke off: http.client raises these outside urllib's URLError
+DROPPED = (ConnectionError, http.client.HTTPException, json.JSONDecodeError)
+
+
 def fetch_sparql(query: str, attempts: int = 4) -> dict:
-    """POST the query. Retries rate limits, gateway errors and network errors with backoff; a
-    server error (500, usually the 60 s timeout) only once – the caller splits the batch."""
+    """POST the query. Retries rate limits, gateway errors, dropped connections and network errors
+    with backoff; a server error (500, usually the 60 s timeout) only once – the caller splits the
+    batch. Waits and slow queries are logged."""
     body = urllib.parse.urlencode({"query": query}).encode()
     request = urllib.request.Request(ENDPOINT, data=body, headers={
         "Accept": "application/sparql-results+json",
         "User-Agent": USER_AGENT,
     })
+    ids = query.count(" wd:Q")
     for attempt in range(attempts):
+        started = time.monotonic()
         try:
             with urllib.request.urlopen(request, timeout=120) as response:
-                return json.load(response)
+                result = json.load(response)
+            if (took := time.monotonic() - started) > 20:
+                _stderr(f"Wikidata: slow query ({took:.0f} s, {ids} ids)")
+            return result
         except urllib.error.HTTPError as e:
             last = attempt == attempts - 1 or (e.code == 500 and attempt >= 1)
-            if e.code not in (429, 500, 502, 503, 504) or last:
+            if e.code not in RETRY_HTTP or last:
                 if e.code == 500:
-                    _stderr(f"Wikidata 500: {_error_text(e)}")
+                    _stderr(f"Wikidata 500 ({ids} ids): {_error_text(e)}")
                 raise
-            wait = int(e.headers.get("Retry-After") or 0) or 5 * 2**attempt
-        except (urllib.error.URLError, TimeoutError):
+            wait = _retry_after(e) or 5 * 2**attempt
+            _stderr(f"Wikidata: HTTP {e.code} – next attempt in {wait} s")
+        except (urllib.error.URLError, TimeoutError, *DROPPED) as e:
             if attempt == attempts - 1:
                 raise
             wait = 5 * 2**attempt
+            _stderr(f"Wikidata: {type(e).__name__} – next attempt in {wait} s")
         time.sleep(wait)
     raise RuntimeError("unreachable")
+
+
+def _retry_after(e: urllib.error.HTTPError) -> int:
+    try:
+        return int(e.headers.get("Retry-After") or 0) if e.headers else 0
+    except ValueError:
+        return 0
 
 
 def _error_text(e: urllib.error.HTTPError) -> str:
@@ -246,11 +274,12 @@ def _error_text(e: urllib.error.HTTPError) -> str:
 
 def _split_on_timeout(qids: list[str], run: Callable[[list[str]], dict], failed: list[str],
                       log: Log) -> dict:
-    """run(qids); on a server error halve the batch, down to single items."""
+    """run(qids); on a server error or a dropped connection halve the batch, down to single
+    items."""
     try:
         return run(qids)
-    except urllib.error.HTTPError as e:
-        if e.code != 500:
+    except (urllib.error.HTTPError, *DROPPED) as e:
+        if isinstance(e, urllib.error.HTTPError) and e.code != 500:
             raise
         if len(qids) == 1:
             failed.append(qids[0])
@@ -258,7 +287,7 @@ def _split_on_timeout(qids: list[str], run: Callable[[list[str]], dict], failed:
             if len(failed) > MAX_FAILED:
                 raise RuntimeError(f"Wikidata: more than {MAX_FAILED} items fail") from e
             return {}
-        log(f"Wikidata: server error for {len(qids)} items – splitting the batch")
+        log(f"Wikidata: {type(e).__name__} for {len(qids)} items – splitting the batch")
         half = len(qids) // 2
         return {**_split_on_timeout(qids[:half], run, failed, log),
                 **_split_on_timeout(qids[half:], run, failed, log)}
@@ -300,6 +329,8 @@ def update(
     def items(batch: list[str]) -> dict:
         statements = parse_statements(fetch(statements_query(batch)))
         labels = parse_labels(fetch(labels_query(batch)))
+        for qid, entry in parse_labels(fetch(sitelinks_query(batch))).items():
+            labels.setdefault(qid, {}).update(entry)
         return {q: make_item(q, statements.get(q, {}), labels.get(q, {}), today.isoformat(),
                              cfg["gender"]) for q in batch}
 
