@@ -57,6 +57,8 @@ Geofabrik extract ─ osmium tags-filter ─ pyosmium ─ streets ─ areas ─ 
   service v2 runs on it, the QLever team's own endpoint is the second choice; fast: one run for
   Berlin needs about 50 queries. The old Wikidata Query Service only answers what they do not know
   yet or fail on. Results are cached for 4–6 months and shared between all regions.
+- **OSM extract** from Geofabrik: kept in the release and downloaded again at most every 4 weeks
+  (the monthly run); when Geofabrik cannot be reached, the stored extract is used.
 - **Map data** are not in git: the workflow "Build data" publishes them as release asset
   `data-<region>.tar.gz` (release `data-<region>`). If streets or names drop by more than 2 % or an
   area disappears, nothing is published ("LOSS") and the site keeps its state.

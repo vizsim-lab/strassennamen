@@ -3,6 +3,13 @@
 # every run). Then it starts CI on main, whose deploy job fetches the asset.
 #
 # Runs monthly, by hand (region selectable) and when the pipeline or its config changes on main.
+#
+# OSM extract: stored in the release as osm-<region>.osm.pbf and downloaded from Geofabrik again
+# only when its data are 28 days old or more – the monthly run gets a new one, runs in between
+# (pushes, by hand, previews) use the stored one. When Geofabrik cannot be reached (it failed from
+# the runners several times), the stored extract is used, with a warning in the report. A new
+# extract is stored only on main and only after its data were published, so the loss check has
+# vetted it.
 # By hand on another branch it is a preview: the asset goes to the pre-release preview-<branch>
 # and the site is not redeployed.
 #
@@ -75,10 +82,13 @@ jobs:
           osmium --version | head -1
       - name: Create release
         run: |
-          gh release view "$RELEASE" > /dev/null 2>&1 && exit 0
+          notes="Map data for $REGION (data-$REGION.tar.gz: manifest.json and $REGION/ for public/data/), the pipeline report, the Wikidata cache and the OSM extract the data are built from (osm-$REGION.osm.pbf, from Geofabrik, downloaded again at most every 28 days). Built by the workflow \"Build data\". Streets and extract © OpenStreetMap contributors (ODbL 1.0, https://www.openstreetmap.org/copyright), namesakes: Wikidata (CC0)."
+          if gh release view "$RELEASE" > /dev/null 2>&1; then
+            if [ "${{ github.ref }}" = "refs/heads/main" ]; then gh release edit "$RELEASE" --notes "$notes"; fi
+            exit 0
+          fi
           if [ "${{ github.ref }}" = "refs/heads/main" ]; then
-            gh release create "$RELEASE" --latest=false --title "Data: $REGION" \
-              --notes "Map data for $REGION (data-$REGION.tar.gz: manifest.json and $REGION/ for public/data/), the pipeline report and the Wikidata cache. Built by the workflow \"Build data\". Streets © OpenStreetMap contributors (ODbL), namesakes: Wikidata (CC0)."
+            gh release create "$RELEASE" --latest=false --title "Data: $REGION" --notes "$notes"
           else
             gh release create "$RELEASE" --prerelease --latest=false --title "Preview: ${{ github.ref_name }}" \
               --notes "Map data from the branch ${{ github.ref_name }} – not on the site. Built by the workflow \"Build data\", run by hand on the branch."
@@ -107,7 +117,14 @@ jobs:
           fi
       - name: Download OSM extract
         working-directory: pipeline
-        run: uv sync --locked && uv run strassennamen fetch --region "$REGION" | tee "$RUNNER_TEMP/report.txt"
+        run: |
+          # the stored extract of the site's release (previews use it too)
+          stored=()
+          if gh release download "data-$REGION" --pattern "osm-$REGION.osm.pbf" --dir "$RUNNER_TEMP/osm" 2> /dev/null; then
+            stored=(--stored "$RUNNER_TEMP/osm/osm-$REGION.osm.pbf")
+          fi
+          uv sync --locked
+          uv run strassennamen fetch --region "$REGION" --max-age-days 28 "${stored[@]}" | tee "$RUNNER_TEMP/report.txt"
       - name: Build streets
         working-directory: pipeline
         # the Wikidata queries stop after 80 minutes, well before the job's timeout, so that the
@@ -157,6 +174,19 @@ jobs:
             head -60 "$RUNNER_TEMP/report.txt"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Store the OSM extract
+        if: github.ref == 'refs/heads/main'
+        run: |
+          # the file `strassennamen fetch` writes (cli.py: _pbf)
+          extract="pipeline/data/raw/$REGION/$REGION-latest.osm.pbf"
+          stored="$RUNNER_TEMP/osm/osm-$REGION.osm.pbf"
+          if [ -f "$stored" ] && cmp -s "$extract" "$stored"; then
+            echo "OSM extract unchanged – the stored one stays." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          cp "$extract" "$RUNNER_TEMP/osm-$REGION.osm.pbf"
+          gh release upload "$RELEASE" --clobber "$RUNNER_TEMP/osm-$REGION.osm.pbf"
+          echo "OSM extract stored as osm-$REGION.osm.pbf ($(du -h "$extract" | cut -f1))." >> "$GITHUB_STEP_SUMMARY"
       - name: Redeploy the site
         if: github.ref == 'refs/heads/main'
         run: gh workflow run ci.yml --ref main

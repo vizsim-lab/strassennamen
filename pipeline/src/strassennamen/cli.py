@@ -8,7 +8,7 @@ from typing import Annotated
 import typer
 
 from strassennamen import build as build_step
-from strassennamen import check, download, site, wikidata
+from strassennamen import check, download, osm, site, wikidata
 from strassennamen.config import PIPELINE, Paths, load_region
 
 app = typer.Typer(add_completion=False, no_args_is_help=True)
@@ -20,11 +20,21 @@ def _pbf(region: str, paths: Paths) -> Path:
 
 
 @app.command()
-def fetch(region: RegionOption = "berlin") -> None:
+def fetch(
+    region: RegionOption = "berlin",
+    max_age_days: Annotated[
+        int, typer.Option(help="download again only when the data are this old (0: always ask)")
+    ] = 0,
+    stored: Annotated[
+        Path | None, typer.Option(help="stored copy of the extract, used if it is newer")
+    ] = None,
+) -> None:
     """Download the raw data (Geofabrik extract) if it has changed."""
     r = load_region(region)
-    _, message = download.fetch(r.pbf, _pbf(region, Paths.for_region(region)))
-    print(message)
+    extract = download.ensure_extract(r.pbf, _pbf(region, Paths.for_region(region)),
+                                      timestamp=osm.data_timestamp, stored=stored,
+                                      max_age_days=max_age_days)
+    print(extract.message)
 
 
 @app.command()

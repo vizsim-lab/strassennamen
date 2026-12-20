@@ -13,8 +13,13 @@ Overview for people: `README.md`. This file = the rules that apply in every sess
 - **`public/data/`** — map data written by `strassennamen site`: `manifest.json`,
   `<region>/names.json`, `<region>/stats.json`, `<region>/streets.pmtiles`. NOT in git: the
   workflow "Build data" publishes them as release asset `data-<region>/data-<region>.tar.gz`
-  (with `report-<region>.txt` and the Wikidata cache `wikidata.jsonl.gz`); CI fetches them on
-  main before the build.
+  (with `report-<region>.txt`, the Wikidata cache `wikidata.jsonl.gz` and the OSM extract
+  `osm-<region>.osm.pbf`); CI fetches them on main before the build.
+- **OSM extract:** downloaded from Geofabrik at most every 28 days (`fetch --max-age-days 28
+  --stored …`); runs in between use the copy in the release, and so does a run that cannot reach
+  Geofabrik (with a WARNING). A new extract is stored only on main after its data were published
+  (loss check passed). Release assets are limited to 2 GiB each: fine per state (NRW ≈ 0.9 GB),
+  not for Germany as one file.
 - **Repo root** — the frontend: `index.html`, `src/` (TypeScript), `vite.config.ts`. Build ->
   `dist/` (gitignored).
 - **`tests/`** — `unit/` (Vitest), `web/` (Playwright against the build with the fixture data in
