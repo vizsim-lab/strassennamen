@@ -100,13 +100,35 @@ file `pipeline/tests/fixtures/mini.opl` (`uv run python tools/web_fixture.py` in
 3. Run "Build data" for it by hand – first on a branch (preview: pre-release `preview-<branch>`),
    then on main.
 
-## Background
+## Related projects
 
-Idea and questions from [vizsim/osm_analyse_strassennamen](https://github.com/vizsim/osm_analyse_strassennamen)
-(Jupyter notebook); pipeline, workflows and design follow
-[vizsim-lab/zaehlkarte](https://github.com/vizsim-lab/zaehlkarte). Related:
-[EqualStreetNames](https://equalstreetnames.org/), which maps the gender of namesakes in many
-cities.
+Where this project takes its bearings:
+
+- [vizsim/osm_analyse_strassennamen](https://github.com/vizsim/osm_analyse_strassennamen) – the
+  idea and the questions (Jupyter notebook on street names in OSM).
+- [vizsim-lab/zaehlkarte](https://github.com/vizsim-lab/zaehlkarte) – pipeline as uv package,
+  workflows with release assets and loss check, map design.
+- [EqualStreetNames](https://equalstreetnames.org/) – the approach: namesake from
+  `name:etymology:wikidata`, gender from Wikidata. Started in Brussels in 2020 (Open Knowledge
+  Belgium), now in many cities, Berlin among them
+  ([map](https://equalstreetnames-berlin.openstreetmap.de),
+  [data](https://github.com/EqualStreetNames/equalstreetnames-berlin)); its Berlin data were used to
+  test this pipeline before the first real run.
+
+Similar maps, tools and studies:
+
+- [Open Etymology Map](https://etymology.dsantini.it) – worldwide map of what streets and places
+  are named after, from OSM and Wikidata.
+- [Mapping Diversity](https://mappingdiversity.eu/) – gender of the namesakes in more than 30
+  European cities, Berlin included (European Data Journalism Network).
+- [osmetymology](https://github.com/PeterBrodersen/osmetymology)
+  ([navne.findvej.dk](https://navne.findvej.dk/)) – Danish street names with search, same data path:
+  Geofabrik extract, `name:etymology:wikidata`, Wikidata.
+- [StreetToPerson](https://arxiv.org/abs/2302.12907) – a method that links OSM streets in all of
+  Germany to the persons in Wikidata they are named after (Gurtovoy and Gottschalk, 2023) – of
+  interest once the map covers areas where few namesakes are tagged.
+- [MapComplete Etymology](https://mapcomplete.org/etymology) – adds missing namesakes to OSM with a
+  few clicks; the way to fill gaps in this map.
 
 ## Licence
 

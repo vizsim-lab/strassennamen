@@ -13,7 +13,11 @@
 #
 # Wikidata: the items of the namesakes are cached (pipeline/cache/wikidata.jsonl, refreshed after
 # 180 days) and kept in the release as wikidata.jsonl.gz – the Actions cache expires after seven
-# days without access, too short for a monthly run.
+# days without access, too short for a monthly run. Each run starts from the caches of all
+# releases merged (other regions, previews; newest entry per item). The cache is kept even when a run fails, so
+# the next run goes on where this one stopped (the first run fetches about 10,000 items for
+# Berlin and takes about 40 minutes; later runs only new items and items due for a refresh). If the
+# Wikidata time budget (80 minutes) runs out, the run fails with "time is up" – start it again.
 #
 # Steps run with `shell: bash` (set -eo pipefail): an error before `| tee` fails the step.
 name: Build data
@@ -53,7 +57,7 @@ defaults:
 jobs:
   data:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.1.0
@@ -77,15 +81,20 @@ jobs:
           fi
       - name: Fetch Wikidata cache and published state
         run: |
-          mkdir -p pipeline/cache "$RUNNER_TEMP/wd" "$RUNNER_TEMP/previous"
-          # the cache from this release, else from the site's (first preview run)
-          for release in "$RELEASE" "data-$REGION"; do
-            if gh release download "$release" --pattern wikidata.jsonl.gz --dir "$RUNNER_TEMP/wd" --clobber 2> /dev/null; then
-              gunzip -c "$RUNNER_TEMP/wd/wikidata.jsonl.gz" > pipeline/cache/wikidata.jsonl
-              echo "Wikidata cache from $release: $(wc -l < pipeline/cache/wikidata.jsonl) items" >> "$GITHUB_STEP_SUMMARY"
-              break
+          mkdir -p "$RUNNER_TEMP/wd" "$RUNNER_TEMP/previous"
+          # the Wikidata caches of all releases (regions, previews), merged: newest entry per item
+          files=()
+          for release in $(gh api "repos/${{ github.repository }}/releases" --paginate \
+              --jq '.[] | select(any(.assets[]; .name == "wikidata.jsonl.gz")) | .tag_name'); do
+            if gh release download "$release" --pattern wikidata.jsonl.gz --dir "$RUNNER_TEMP/wd/$release"; then
+              files+=("$RUNNER_TEMP/wd/$release/wikidata.jsonl.gz")
             fi
           done
+          if [ ${#files[@]} -gt 0 ]; then
+            (cd pipeline && uv run --locked strassennamen merge-cache "${files[@]}") | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No Wikidata cache yet – every item is fetched." >> "$GITHUB_STEP_SUMMARY"
+          fi
           # a preview is compared with the site, too
           if gh release download "data-$REGION" --pattern "data-$REGION.tar.gz" --dir "$RUNNER_TEMP/previous" 2> /dev/null; then
             echo "PREVIOUS=$RUNNER_TEMP/previous" >> "$GITHUB_ENV"
@@ -97,7 +106,9 @@ jobs:
         run: uv sync --locked && uv run strassennamen fetch --region "$REGION" | tee "$RUNNER_TEMP/report.txt"
       - name: Build streets
         working-directory: pipeline
-        run: uv run strassennamen build --region "$REGION" | tee -a "$RUNNER_TEMP/report.txt"
+        # the Wikidata queries stop after 80 minutes (first run for Berlin: about 40), well before
+        # the job's timeout, so that the next step can keep the cache
+        run: uv run strassennamen build --region "$REGION" --wikidata-minutes 80 | tee -a "$RUNNER_TEMP/report.txt"
       - name: Build map data
         working-directory: pipeline
         run: |
@@ -116,16 +127,21 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
             exit "$status"
           fi
+      - name: Keep the Wikidata cache
+        if: ${{ !cancelled() && hashFiles('pipeline/cache/wikidata.jsonl') != '' }}
+        run: |
+          gzip -c pipeline/cache/wikidata.jsonl > "$RUNNER_TEMP/wikidata.jsonl.gz"
+          gh release upload "$RELEASE" --clobber "$RUNNER_TEMP/wikidata.jsonl.gz"
+          echo "Wikidata cache kept in $RELEASE: $(wc -l < pipeline/cache/wikidata.jsonl) items" >> "$GITHUB_STEP_SUMMARY"
       - name: Tests
         working-directory: pipeline
         run: uv run pytest -q
       - name: Upload as release assets
         run: |
           tar -czf "$RUNNER_TEMP/data-$REGION.tar.gz" -C public/data manifest.json "$REGION"
-          gzip -c pipeline/cache/wikidata.jsonl > "$RUNNER_TEMP/wikidata.jsonl.gz"
           cp "$RUNNER_TEMP/report.txt" "$RUNNER_TEMP/report-$REGION.txt"
           gh release upload "$RELEASE" --clobber \
-            "$RUNNER_TEMP/data-$REGION.tar.gz" "$RUNNER_TEMP/report-$REGION.txt" "$RUNNER_TEMP/wikidata.jsonl.gz"
+            "$RUNNER_TEMP/data-$REGION.tar.gz" "$RUNNER_TEMP/report-$REGION.txt"
           {
             echo "Map data for $REGION built ($(du -h "$RUNNER_TEMP/data-$REGION.tar.gz" | cut -f1) packed), release $RELEASE."
             echo '```'

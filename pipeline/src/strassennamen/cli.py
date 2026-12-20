@@ -8,8 +8,8 @@ from typing import Annotated
 import typer
 
 from strassennamen import build as build_step
-from strassennamen import check, download, site
-from strassennamen.config import Paths, load_region
+from strassennamen import check, download, site, wikidata
+from strassennamen.config import PIPELINE, Paths, load_region
 
 app = typer.Typer(add_completion=False, no_args_is_help=True)
 RegionOption = Annotated[str, typer.Option("--region", "-r", help="code from config/regions.yaml")]
@@ -36,12 +36,32 @@ def build(
     offline: Annotated[
         bool, typer.Option(help="do not query Wikidata, use the cache only")
     ] = False,
+    wikidata_minutes: Annotated[
+        float, typer.Option(help="stop the Wikidata queries after this many minutes (0: no limit)")
+    ] = 0,
 ) -> None:
     """OSM -> streets with areas and namesakes (data/interim/<region>/streets.json)."""
     r = load_region(region)
     paths = Paths.for_region(region)
-    for line in build_step.build(r, paths, pbf or _pbf(region, paths), offline=offline):
+    try:
+        lines = build_step.build(r, paths, pbf or _pbf(region, paths), offline=offline,
+                                 wikidata_minutes=wikidata_minutes or None)
+    except wikidata.Incomplete as e:
+        print(f"ERROR {e}")
+        raise typer.Exit(3) from e
+    for line in lines:
         print(line)
+
+
+@app.command(name="merge-cache")
+def merge_cache(
+    files: Annotated[list[Path], typer.Argument(help="caches to merge (.jsonl or .jsonl.gz)")],
+) -> None:
+    """Merge Wikidata caches into pipeline/cache/wikidata.jsonl (with the cache already there)."""
+    target = PIPELINE / "cache" / "wikidata.jsonl"
+    cache = wikidata.merge_caches([target, *files])
+    wikidata.save_cache(target, cache)
+    print(f"Wikidata cache: {len(cache)} items from {len(files)} files")
 
 
 @app.command(name="site")

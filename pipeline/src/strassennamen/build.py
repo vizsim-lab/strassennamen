@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -29,7 +30,11 @@ def _bbox(street: Street) -> list[float]:
     return [round(min(lons), 5), round(min(lats), 5), round(max(lons), 5), round(max(lats), 5)]
 
 
-def build(region: Region, paths: Paths, pbf: Path, *, offline: bool = False) -> list[str]:
+def build(region: Region, paths: Paths, pbf: Path, *, offline: bool = False,
+          wikidata_minutes: float | None = None) -> list[str]:
+    """`wikidata_minutes`: time for the Wikidata queries; raises wikidata.Incomplete when it is
+    used up (the cache keeps what was fetched)."""
+    deadline = time.monotonic() + wikidata_minutes * 60 if wikidata_minutes else None
     report: list[str] = []
     filtered = osm.prefilter(pbf, paths.interim / "filtered.osm.pbf")
     timestamp = osm.data_timestamp(pbf)
@@ -66,21 +71,25 @@ def build(region: Region, paths: Paths, pbf: Path, *, offline: bool = False) -> 
             s.etymology = [q for q in s.etymology if q not in s.wikidata]
     qids = {q for s, _ in kept for q in s.etymology + s.wikidata}
     cache_path = paths.cache / "wikidata.jsonl"
-    cache, lines = wikidata.update(qids, cache_path, offline=offline)
+    cache, lines = wikidata.update(qids, cache_path, offline=offline, deadline=deadline)
     report += lines
     source: dict[str, str] = {}
     for s, _ in kept:
         if s.etymology:
             source[s.id] = "osm"
             continue
-        named_after = [q for item in s.wikidata for q in cache.get(item, {}).get("named_after", [])]
+        named_after = [q for item in s.wikidata
+                       for q in cache.get(wikidata.resolve(cache, item), {}).get("named_after", [])]
         if named_after:
             s.etymology = list(dict.fromkeys(named_after))
             source[s.id] = "p138"
     new = {q for s, _ in kept for q in s.etymology} - set(cache)
     if new:
-        cache, lines = wikidata.update(new | qids, cache_path, offline=offline)
+        cache, lines = wikidata.update(new | qids, cache_path, offline=offline,
+                                       deadline=deadline)
         report += lines[1:]
+    for s, _ in kept:  # merged Wikidata items -> their target
+        s.etymology = list(dict.fromkeys(wikidata.resolve(cache, q) for q in s.etymology))
     if self_refs:
         report.append(f"CHECK namesake is the street itself: {len(self_refs)} "
                       f"({', '.join(sorted(self_refs)[:10])})")
