@@ -15,9 +15,9 @@
 # 180 days) and kept in the release as wikidata.jsonl.gz – the Actions cache expires after seven
 # days without access, too short for a monthly run. Each run starts from the caches of all
 # releases merged (other regions, previews; newest entry per item). The cache is kept even when a run fails, so
-# the next run goes on where this one stopped (the first run fetches about 10,000 items for
-# Berlin and takes about 40 minutes; later runs only new items and items due for a refresh). If the
-# Wikidata time budget (80 minutes) runs out, the run fails with "time is up" – start it again.
+# the next run goes on where this one stopped (Berlin: about 10,000 items; with QLever a few
+# minutes, if QLever is down the slow WDQS takes over – about 40 minutes). If the Wikidata time
+# budget (80 minutes) runs out, the run fails with "time is up" – start it again.
 #
 # Steps run with `shell: bash` (set -eo pipefail): an error before `| tee` fails the step.
 name: Build data
@@ -106,8 +106,8 @@ jobs:
         run: uv sync --locked && uv run strassennamen fetch --region "$REGION" | tee "$RUNNER_TEMP/report.txt"
       - name: Build streets
         working-directory: pipeline
-        # the Wikidata queries stop after 80 minutes (first run for Berlin: about 40), well before
-        # the job's timeout, so that the next step can keep the cache
+        # the Wikidata queries stop after 80 minutes, well before the job's timeout, so that the
+        # next step can keep the cache
         run: uv run strassennamen build --region "$REGION" --wikidata-minutes 80 | tee -a "$RUNNER_TEMP/report.txt"
       - name: Build map data
         working-directory: pipeline

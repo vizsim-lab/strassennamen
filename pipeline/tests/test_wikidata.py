@@ -53,11 +53,28 @@ CLASSES = response(
 )
 
 
-def fake_fetch(asked, fail_for=None, error=None):
-    def fetch(query):
-        asked.append(query)
-        if fail_for and f"wd:{fail_for} " in query + " ":
-            raise error or urllib.error.HTTPError(wikidata.ENDPOINT, 500, "timeout", None, None)
+def qlever_answer(query):
+    """The same data as QLever gives it: one query per property, a label column per language."""
+    if "?item ?v" in query:
+        predicate = query.split("?item ")[-1].split(" ?v")[0]
+        iri = (SAME_AS if predicate == "owl:sameAs"
+               else "http://www.wikidata.org/prop/direct/" + predicate.removeprefix("wdt:"))
+        rows = STATEMENTS["results"]["bindings"]
+        return response(*({"item": r["item"], "v": r["v"]} for r in rows
+                          if r["p"]["value"] == iri))
+    if "rdfs:label" in query:
+        return response(*({"item": r["item"], "de": r["label"], **({"description": r["description"]}
+                                                                    if "description" in r else {})}
+                          for r in LABELS["results"]["bindings"]
+                          if r["label"]["value"] != r["item"]["value"].removeprefix(E)))
+    return None
+
+
+def fake_fetch(asked, fail_for=None, error=None, qlever_down=False, qlever_lacks=()):
+    """asked: (endpoint name, query). fail_for: WDQS fails for queries with this item (500 or
+    `error`); QLever fails for it too. qlever_down: every QLever query fails. qlever_lacks: items
+    QLever does not know (newer than its dump)."""
+    def answer(query):
         if "VALUES ?p" in query:
             return STATEMENTS
         if "wikibase:label" in query:
@@ -68,11 +85,37 @@ def fake_fetch(asked, fail_for=None, error=None):
             return CLASSES
         raise AssertionError(query)
 
+    def fetch(query, endpoint):
+        asked.append((endpoint.name, query))
+        if endpoint is wikidata.QLEVER:
+            if qlever_down or (fail_for and f"wd:{fail_for} " in query + " "):
+                raise urllib.error.URLError("QLever unreachable")
+            rows = (qlever_answer(query) or answer(query))["results"]["bindings"]
+            return response(*(r for r in rows if "item" not in r
+                              or r["item"]["value"].removeprefix(E) not in qlever_lacks))
+        if fail_for and f"wd:{fail_for} " in query + " ":
+            raise error or urllib.error.HTTPError(endpoint.url, 500, "timeout", None, None)
+        return answer(query)
+
     return fetch
 
 
 def values(query):
     return query.split("VALUES ?item {")[1].split("}")[0].split()
+
+
+def on(asked, name):
+    return [q for endpoint, q in asked if endpoint == name]
+
+
+def test_qlever_label_columns_fall_back_from_de_to_mul_to_en():
+    rows = response(row(item=E + "Q1", mul="Rosa Luxemburg", en="Rosa Luxemburg (en)"),
+                    row(item=E + "Q2", en="Only English"),
+                    row(item=E + "Q3", de="Deutsch", mul="mul", description="Beschreibung"))
+    labels = wikidata.parse_labels(rows)
+    assert [labels[q].get("label") for q in ("Q1", "Q2", "Q3")] == [
+        "Rosa Luxemburg", "Only English", "Deutsch"]
+    assert labels["Q3"]["description"] == "Beschreibung"
 
 
 def test_items_from_statements_labels_and_classes():
@@ -99,9 +142,17 @@ def test_items_from_statements_labels_and_classes():
 def test_queries_start_from_the_items():
     # no VALUES inside an OPTIONAL: the class hierarchy has its own query
     for query in (wikidata.statements_query(["Q1"]), wikidata.labels_query(["Q1"]),
-                  wikidata.sitelinks_query(["Q1"])):
+                  wikidata.sitelinks_query(["Q1"]), wikidata.property_query(["Q1"], "wdt:P31"),
+                  wikidata.sitelinks_query(["Q1"], wikidata.QLEVER)):
         assert "P279" not in query and "OPTIONAL" not in query
         assert query.count("VALUES ?item") == 1
+    qlever = wikidata.labels_query(["Q1"], wikidata.QLEVER)
+    assert "wikibase:label" not in qlever and qlever.count("VALUES") == 1
+    assert 'FILTER(LANG(?mul) = "mul")' in qlever
+    # QLever knows no prefixes and no query hints
+    for query in (qlever, wikidata.property_query(["Q1"], "owl:sameAs"),
+                  wikidata.classes_query(["Q5"], ["Q5"], wikidata.QLEVER)):
+        assert query.startswith("PREFIX wd:") and "hint:" not in query
     query = wikidata.classes_query(["Q5", "Q515"], ["Q5", "Q486972"])
     assert "VALUES ?class { wd:Q5 wd:Q515 }" in query
     assert "FILTER(?top IN (wd:Q5, wd:Q486972))" in query
@@ -113,17 +164,37 @@ def test_update_fetches_only_missing_and_stale(tmp_path):
         "Q64": {"qid": "Q64", "label": "Berlin", "fetched": "2026-12-01"},
         "Q7231": {"qid": "Q7231", "label": "alt", "fetched": "2020-01-01"},
     })
-    asked: list[str] = []
+    asked: list[tuple[str, str]] = []
     cache, report = wikidata.update(["Q64", "Q7231", "Q123"], path, today=date(2026, 12, 19),
                                     fetch=fake_fetch(asked), log=lambda _: None)
-    assert values(asked[0]) == ["wd:Q123", "wd:Q7231"]
-    assert len(asked) == 4  # statements, labels, sitelinks, classes
+    qlever = on(asked, "QLever")
+    assert values(qlever[0]) == ["wd:Q123", "wd:Q7231"]
+    assert len(qlever) == 8 + 2 + 1  # a query per property and sameAs, labels, sitelinks, classes
+    # Q123 is unknown to QLever (missing there): WDQS is asked for it alone
+    assert {tuple(values(q)) for q in on(asked, "WDQS")} == {("wd:Q123",)}
     assert cache["Q7231"]["label"] == "Rosa Luxemburg" and cache["Q7231"]["kind"] == "person"
     assert cache["Q7231"]["wiki"] == "https://de.wikipedia.org/wiki/Rosa_Luxemburg"
     assert cache["Q123"] == {"qid": "Q123", "missing": True, "fetched": "2026-12-19"}
     assert [json.loads(line)["qid"] for line in path.read_text().splitlines()] == [
         "Q64", "Q123", "Q7231"]
-    assert "2 fetched, 1 without result" in report[-1]
+    assert "2 fetched, 1 without result" in report[-2]
+    assert "QLever 1, WDQS 0; 1 with a German Wikipedia article" in report[-1]
+
+
+def test_wdqs_answers_when_qlever_is_down_or_lacks_an_item(tmp_path):
+    asked: list[tuple[str, str]] = []
+    today = date(2026, 12, 19)
+    cache, report = wikidata.update(["Q64", "Q7231"], tmp_path / "a.jsonl", today=today,
+                                    fetch=fake_fetch(asked, qlever_down=True), log=lambda _: None)
+    assert cache["Q7231"]["kind"] == "person" and cache["Q64"]["kind"] == "place"
+    assert "QLever 0, WDQS 2" in report[-1]
+    assert any("wikibase:label" in q for q in on(asked, "WDQS"))
+    asked.clear()
+    cache, report = wikidata.update(["Q64", "Q7231"], tmp_path / "b.jsonl", today=today,
+                                    fetch=fake_fetch(asked, qlever_lacks=("Q7231",)),
+                                    log=lambda _: None)
+    assert cache["Q7231"]["label"] == "Rosa Luxemburg"  # newer than QLever's dump: from WDQS
+    assert "QLever 1, WDQS 1" in report[-1]
 
 
 def test_merged_items_are_followed(tmp_path):
@@ -133,12 +204,12 @@ def test_merged_items_are_followed(tmp_path):
     assert cache["Q111"] == {"qid": "Q111", "redirect": "Q7231", "fetched": "2026-12-19"}
     assert wikidata.resolve(cache, "Q111") == "Q7231"
     assert cache["Q7231"]["label"] == "Rosa Luxemburg"
-    assert "1 merged into another item" in report[-1]
+    assert "1 merged into another item" in report[-2]
 
 
 def test_a_failing_item_is_split_off_and_skipped(tmp_path):
     path = tmp_path / "wikidata.jsonl"
-    asked: list[str] = []
+    asked: list[tuple[str, str]] = []
     cache, report = wikidata.update(["Q64", "Q666", "Q7231"], path, today=date(2026, 12, 19),
                                     fetch=fake_fetch(asked, fail_for="Q666"), log=lambda _: None)
     assert "Q666" not in cache  # fetched again in the next run
@@ -190,11 +261,11 @@ def test_refreshes_are_spread_by_item_number(tmp_path):
     fetched = "2026-06-22"  # 180 days before today
     wikidata.save_cache(path, {q: {"qid": q, "label": q, "fetched": fetched}
                                for q in ("Q60", "Q119")})
-    asked: list[str] = []
+    asked: list[tuple[str, str]] = []
     wikidata.update(["Q60", "Q119"], path, today=date(2026, 12, 19), fetch=fake_fetch(asked),
                     log=lambda _: None)
     # Q60: 60 % 60 = 0 -> kept for 180 days; Q119: 119 % 60 = 59 -> after 121 days
-    assert values(asked[0]) == ["wd:Q119"]
+    assert values(asked[0][1]) == ["wd:Q119"]
 
 
 def test_merge_keeps_the_newest_entry_per_item(tmp_path):
