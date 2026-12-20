@@ -95,3 +95,19 @@ test("clicking a street on the map selects it", async ({ page }) => {
     .toBe("Eisenbahnstraße");
   await expect(page.locator("#side .occurrences tr.is-selected")).toHaveCount(1);
 });
+
+test("without WebGL2 the page says so instead of staying empty", async ({ page }) => {
+  errors.length = 0;
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    // @ts-expect-error -- test double: no WebGL2, everything else as usual
+    HTMLCanvasElement.prototype.getContext = function (type: string, ...rest: unknown[]) {
+      return type === "webgl2" ? null : getContext.call(this, type as "2d", ...(rest as []));
+    };
+  });
+  await page.route(/^https?:\/\/(?!127\.0\.0\.1)/, (route) => route.abort());
+  await page.goto("./");
+  await expect(page.locator("#message")).toBeVisible();
+  await expect(page.locator("#message")).toContainText("WebGL2");
+});

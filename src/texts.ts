@@ -64,5 +64,7 @@ export const T = {
   noData:
     "Noch keine Kartendaten. Sie entstehen im Workflow „Build data“ und liegen dann als Release-Asset bereit.",
   loadError: "Die Kartendaten ließen sich nicht laden.",
+  mapUnavailable:
+    "Dieser Browser kann die Karte nicht anzeigen, ihm fehlt WebGL2. Meist hilft ein aktueller Browser oder eingeschaltete Hardwarebeschleunigung.",
   versionMismatch: "Die Kartendaten passen nicht zu dieser Version der Karte.",
 } as const;
