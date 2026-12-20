@@ -404,14 +404,19 @@ def update(
     fetch: Fetch = fetch_sparql,
     log: Log = _stderr,
     deadline: float | None = None,
+    refresh: bool = False,
 ) -> tuple[dict[str, dict], list[str]]:
     """Fetch missing and stale items, and the targets of merged items. -> (cache, report).
-    `deadline`: time.monotonic() value after which no new batch starts (raises Incomplete)."""
+    `deadline`: time.monotonic() value after which no new batch starts (raises Incomplete).
+    `refresh`: fetch every item again, e.g. after a change of the categories."""
     today = today or date.today()
     cache = load_cache(cache_path)
+    done: set[str] = set()  # fetched in this run
 
     def stale(qid: str) -> bool:
-        if qid not in cache:
+        if qid in done:
+            return False
+        if refresh or qid not in cache:
             return True
         max_age = max_age_days
         if max_age_days > SPREAD_DAYS:
@@ -474,6 +479,7 @@ def update(
                 item["kind"] = kind_of(item["classes"], class_tops, cfg["kinds"])
             cache[qid] = item
             fetched.append(qid)
+            done.add(qid)
         save_cache(cache_path, cache)
 
     def incomplete() -> Incomplete:

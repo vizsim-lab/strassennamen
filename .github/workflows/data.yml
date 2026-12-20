@@ -30,6 +30,10 @@ on:
         type: choice
         options: [berlin]
         default: berlin
+      refresh_wikidata:
+        description: Fetch every Wikidata item again (e.g. after a change of categories.yaml)
+        type: boolean
+        default: false
   schedule:
     - cron: "23 3 4 * *"
   push:
@@ -108,7 +112,12 @@ jobs:
         working-directory: pipeline
         # the Wikidata queries stop after 80 minutes, well before the job's timeout, so that the
         # next step can keep the cache
-        run: uv run strassennamen build --region "$REGION" --wikidata-minutes 80 | tee -a "$RUNNER_TEMP/report.txt"
+        env:
+          REFRESH: ${{ inputs.refresh_wikidata }}
+        run: |
+          options=(--region "$REGION" --wikidata-minutes 80)
+          if [ "$REFRESH" = true ]; then options+=(--wikidata-refresh); fi
+          uv run strassennamen build "${options[@]}" | tee -a "$RUNNER_TEMP/report.txt"
       - name: Build map data
         working-directory: pipeline
         run: |

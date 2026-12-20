@@ -277,3 +277,14 @@ def test_merge_keeps_the_newest_entry_per_item(tmp_path):
         f.write(json.dumps({"qid": "Q1", "label": "new", "fetched": "2026-12-01"}) + "\n")
     merged = wikidata.merge_caches([newer, older, tmp_path / "missing.jsonl"])
     assert merged["Q1"]["label"] == "new" and merged["Q2"]["label"] == "only here"
+
+
+def test_refresh_fetches_every_item_once(tmp_path):
+    path = tmp_path / "wikidata.jsonl"
+    wikidata.save_cache(path, {"Q64": {"qid": "Q64", "label": "alt", "fetched": "2026-12-19"}})
+    asked: list[tuple[str, str]] = []
+    cache, _ = wikidata.update(["Q64", "Q111"], path, today=date(2026, 12, 19), refresh=True,
+                               fetch=fake_fetch(asked), log=lambda _: None)
+    assert cache["Q64"]["label"] == "Berlin"  # fetched again although fresh
+    first = [values(q) for endpoint, q in asked if "wdt:P21" in q]
+    assert first == [["wd:Q64", "wd:Q111"], ["wd:Q7231"]]  # the merge target once, in round 2

@@ -52,9 +52,9 @@ def _join_pieces(kept: list[tuple[Street, Assignment]], field: str, merge_m: flo
 
 
 def build(region: Region, paths: Paths, pbf: Path, *, offline: bool = False,
-          wikidata_minutes: float | None = None) -> list[str]:
+          wikidata_minutes: float | None = None, wikidata_refresh: bool = False) -> list[str]:
     """`wikidata_minutes`: time for the Wikidata queries; raises wikidata.Incomplete when it is
-    used up (the cache keeps what was fetched)."""
+    used up (the cache keeps what was fetched). `wikidata_refresh`: fetch every item again."""
     deadline = time.monotonic() + wikidata_minutes * 60 if wikidata_minutes else None
     report: list[str] = []
     filtered = osm.prefilter(pbf, paths.interim / "filtered.osm.pbf")
@@ -96,7 +96,8 @@ def build(region: Region, paths: Paths, pbf: Path, *, offline: bool = False,
             s.etymology = [q for q in s.etymology if q not in s.wikidata]
     qids = {q for s, _ in kept for q in s.etymology + s.wikidata}
     cache_path = paths.cache / "wikidata.jsonl"
-    cache, lines = wikidata.update(qids, cache_path, offline=offline, deadline=deadline)
+    cache, lines = wikidata.update(qids, cache_path, offline=offline, deadline=deadline,
+                                   refresh=wikidata_refresh)
     report += lines
     source: dict[str, str] = {}
     for s, _ in kept:
@@ -110,8 +111,7 @@ def build(region: Region, paths: Paths, pbf: Path, *, offline: bool = False,
             source[s.id] = "p138"
     new = {q for s, _ in kept for q in s.etymology} - set(cache)
     if new:
-        cache, lines = wikidata.update(new | qids, cache_path, offline=offline,
-                                       deadline=deadline)
+        cache, lines = wikidata.update(new, cache_path, offline=offline, deadline=deadline)
         report += lines[1:]
     for s, _ in kept:  # merged Wikidata items -> their target
         s.etymology = list(dict.fromkeys(wikidata.resolve(cache, q) for q in s.etymology))
