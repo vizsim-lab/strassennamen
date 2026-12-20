@@ -30,6 +30,7 @@ class Region:
     levels: tuple[Level, ...]
     min_share: float = 0.5
     gap_m: float = 50.0
+    merge_m: float = 0.0
     raster_cell_m: float = 20.0
 
 
@@ -73,6 +74,7 @@ def load_region(code: str) -> Region:
         levels=tuple(Level(lv["field"], lv["title"], int(lv["admin_level"])) for lv in r["levels"]),
         min_share=float(r.get("min_share", 0.5)),
         gap_m=float(r.get("gap_m", 50)),
+        merge_m=float(r.get("merge_m", 0)),
         raster_cell_m=float(r.get("raster_cell_m", 20)),
     )
 

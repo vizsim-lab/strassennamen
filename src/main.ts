@@ -37,15 +37,23 @@ function padding(sideOpen: boolean): { top: number; bottom: number; left: number
 
 async function start(): Promise<void> {
   const { state, view } = parseHash(location.hash);
-  const map = new MapLibreMap({
-    container: "map",
-    style: "./style.json",
-    center: view ? [view.lon, view.lat] : START.center,
-    zoom: view?.zoom ?? START.zoom,
-    attributionControl: false,
-    dragRotate: false,
-    touchPitch: false,
-  });
+  let map: MapLibreMap;
+  try {
+    map = new MapLibreMap({
+      container: "map",
+      style: "./style.json",
+      center: view ? [view.lon, view.lat] : START.center,
+      zoom: view?.zoom ?? START.zoom,
+      attributionControl: false,
+      dragRotate: false,
+      touchPitch: false,
+    });
+  } catch (e) {
+    // MapLibre needs WebGL2 and throws without it (old devices, hardware acceleration off)
+    showMessage(T.mapUnavailable);
+    console.error(e);
+    return;
+  }
   map.touchZoomRotate.disableRotation();
   map.addControl(new NavigationControl({ showCompass: false }), "bottom-left");
   map.addControl(new AttributionControl({ compact: true }), MOBILE.matches ? "top-right" : "bottom-right");
@@ -169,4 +177,7 @@ async function start(): Promise<void> {
   document.body.dataset.ready = "true";
 }
 
-void start();
+start().catch((e: unknown) => {
+  showMessage(T.loadError);
+  console.error(e);
+});

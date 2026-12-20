@@ -24,6 +24,10 @@ from strassennamen import wikidata
 from strassennamen.config import Paths, Region
 
 VERSION = 1
+# What counts as one street. Bump it with any deliberate change of that rule (gap_m, merge_m,
+# grouping): the next comparison with the published state then does not compare the number of
+# streets (check.py) – names and areas still are. 1: gap_m only; 2: + pieces joined (merge_m).
+STREETS_VERSION = 2
 MINZOOM, MAXZOOM = 9, 14
 LICENSES = [
     {"data": "streets, boundaries, namesake links", "source": "OpenStreetMap contributors",
@@ -78,6 +82,7 @@ def stats(rows: list[dict], levels: dict[str, list[str]], meta: dict) -> dict:
         ]
     return {
         "version": VERSION,
+        "streets_version": STREETS_VERSION,
         "region": meta["region"],
         "generated": date.today().isoformat(),
         "osm_timestamp": meta.get("osm_timestamp"),

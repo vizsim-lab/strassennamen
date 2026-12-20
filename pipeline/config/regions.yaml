@@ -8,6 +8,11 @@
 #                label shown in the map.
 # gap_m:         parts with the same name up to this distance apart form one street (dual
 #                carriageways, small gaps at squares and bridges).
+# merge_m:       pieces with the same name in the same area of the finest level (here: Ortsteil)
+#                up to this distance apart are one street, too (interrupted by a square, a
+#                junction or a gap in the OSM data). 0: off. Keep it well below the distance
+#                between villages with the same street names (Dorfstraße) where the finest level
+#                is a municipality.
 # raster_cell_m: cell size of the raster used to assign streets to areas.
 
 berlin:
@@ -25,4 +30,5 @@ berlin:
       admin_level: 10
   min_share: 0.5
   gap_m: 50
+  merge_m: 1000
   raster_cell_m: 20

@@ -9,10 +9,10 @@ from collections import Counter
 from pathlib import Path
 
 from strassennamen import names, osm, wikidata
-from strassennamen.areas import Areas
+from strassennamen.areas import Areas, Assignment
 from strassennamen.config import Paths, Region, way_classes
 from strassennamen.geo import Projection
-from strassennamen.streets import Street, build_streets
+from strassennamen.streets import Street, build_streets, join_pieces, merge
 
 
 def _point_on_line(street: Street, proj: Projection) -> tuple[float, float]:
@@ -30,10 +30,32 @@ def _bbox(street: Street) -> list[float]:
     return [round(min(lons), 5), round(min(lats), 5), round(max(lons), 5), round(max(lats), 5)]
 
 
+def _join_pieces(kept: list[tuple[Street, Assignment]], field: str, merge_m: float
+                 ) -> tuple[list[tuple[Street, Assignment]], int, int]:
+    """Pieces of one street in the same area of the finest level -> one street; its areas are
+    those of the longest piece, its share inside the region the length-weighted mean."""
+    groups = join_pieces([s for s, _ in kept], [a.areas.get(field) for _, a in kept], merge_m)
+    out: list[tuple[Street, Assignment]] = []
+    joined = streets = 0
+    for idx in groups:
+        parts = [kept[i] for i in idx]
+        if len(parts) == 1:
+            out.append(parts[0])
+            continue
+        street = merge([s for s, _ in parts])
+        longest = max(parts, key=lambda p: p[0].length)
+        share = sum(s.length * a.share for s, a in parts) / max(street.length, 1e-9)
+        out.append((street, Assignment(share=share, areas=dict(longest[1].areas))))
+        joined += len(parts)
+        streets += 1
+    out.sort(key=lambda p: (p[0].name, p[0].id))
+    return out, joined, streets
+
+
 def build(region: Region, paths: Paths, pbf: Path, *, offline: bool = False,
-          wikidata_minutes: float | None = None) -> list[str]:
+          wikidata_minutes: float | None = None, wikidata_refresh: bool = False) -> list[str]:
     """`wikidata_minutes`: time for the Wikidata queries; raises wikidata.Incomplete when it is
-    used up (the cache keeps what was fetched)."""
+    used up (the cache keeps what was fetched). `wikidata_refresh`: fetch every item again."""
     deadline = time.monotonic() + wikidata_minutes * 60 if wikidata_minutes else None
     report: list[str] = []
     filtered = osm.prefilter(pbf, paths.interim / "filtered.osm.pbf")
@@ -62,6 +84,11 @@ def build(region: Region, paths: Paths, pbf: Path, *, offline: bool = False,
         else:
             outside += 1
     report.append(f"Streets: {len(kept)} (outside the boundary: {outside})")
+    if region.levels and region.merge_m > 0:
+        kept, pieces, joined = _join_pieces(kept, region.levels[-1].field, region.merge_m)
+        report.append(f"Joined pieces of one street (same name and {region.levels[-1].field}, "
+                      f"up to {region.merge_m:.0f} m apart): {pieces} pieces into {joined} "
+                      f"streets, {len(kept)} streets in all")
 
     # Namesakes: OSM tag name:etymology:wikidata, else "named after" (P138) of the street's item
     self_refs: list[str] = []
@@ -71,7 +98,8 @@ def build(region: Region, paths: Paths, pbf: Path, *, offline: bool = False,
             s.etymology = [q for q in s.etymology if q not in s.wikidata]
     qids = {q for s, _ in kept for q in s.etymology + s.wikidata}
     cache_path = paths.cache / "wikidata.jsonl"
-    cache, lines = wikidata.update(qids, cache_path, offline=offline, deadline=deadline)
+    cache, lines = wikidata.update(qids, cache_path, offline=offline, deadline=deadline,
+                                   refresh=wikidata_refresh)
     report += lines
     source: dict[str, str] = {}
     for s, _ in kept:
@@ -85,8 +113,7 @@ def build(region: Region, paths: Paths, pbf: Path, *, offline: bool = False,
             source[s.id] = "p138"
     new = {q for s, _ in kept for q in s.etymology} - set(cache)
     if new:
-        cache, lines = wikidata.update(new | qids, cache_path, offline=offline,
-                                       deadline=deadline)
+        cache, lines = wikidata.update(new, cache_path, offline=offline, deadline=deadline)
         report += lines[1:]
     for s, _ in kept:  # merged Wikidata items -> their target
         s.etymology = list(dict.fromkeys(wikidata.resolve(cache, q) for q in s.etymology))

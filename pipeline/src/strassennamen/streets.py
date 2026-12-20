@@ -1,4 +1,7 @@
-"""OSM ways to streets: same name and a shared node, then bridge small gaps."""
+"""OSM ways to streets: same name and a shared node, then bridge small gaps (`gap_m`). After the
+streets are assigned to areas, pieces of one street that are further apart (interrupted by a
+square, a junction, a gap in the OSM data) are joined when they have the same name and lie in the
+same area of the finest level, at most `merge_m` apart (`join_pieces`, `merge`)."""
 
 from __future__ import annotations
 
@@ -96,3 +99,63 @@ def _bridge_gaps(idx: list[int], xy: list, gap: float, sets: _DisjointSet) -> No
             for x2, y2, j in near:
                 if j != i and sets.find(i) != sets.find(j) and math.hypot(x - x2, y - y2) <= gap:
                     sets.union(i, j)
+
+
+def _is_path(street: Street) -> bool:
+    return street.cls == "path"
+
+
+def join_pieces(streets: list[Street], area_of: list[str | None], merge_m: float
+                ) -> list[list[int]]:
+    """Groups of indices into `streets` that form one street: same name, both paths or both not,
+    same area (`area_of`, the finest level), at most `merge_m` apart. Every index appears in
+    exactly one group; streets without an area stay alone."""
+    sets = _DisjointSet(len(streets))
+    groups: dict[tuple[str, bool, str], list[int]] = defaultdict(list)
+    if merge_m > 0:
+        for i, (s, area) in enumerate(zip(streets, area_of, strict=True)):
+            if area is not None:
+                groups[(s.name, _is_path(s), area)].append(i)
+    for idx in groups.values():
+        if len(idx) > 1:
+            _join_near(idx, streets, merge_m, sets)
+    out: dict[int, list[int]] = defaultdict(list)
+    for i in range(len(streets)):
+        out[sets.find(i)].append(i)
+    return sorted(out.values())
+
+
+def _join_near(idx: list[int], streets: list[Street], dist: float, sets: _DisjointSet) -> None:
+    """Union the streets in `idx` whose lines come within `dist` metres (points every 50 m at
+    most, on each line separately, in a grid with cell size = dist)."""
+    step = min(dist / 2, 50.0)
+    grid: dict[tuple[int, int], list[tuple[float, float, int]]] = defaultdict(list)
+    for i in idx:
+        for line in streets[i].xy:
+            for x, y in densify(line, step):
+                grid[(int(x // dist), int(y // dist))].append((x, y, i))
+    for (cx, cy), points in grid.items():
+        near = [p for dx in (-1, 0, 1) for dy in (-1, 0, 1)
+                for p in grid.get((cx + dx, cy + dy), ())]
+        for x, y, i in points:
+            for x2, y2, j in near:
+                if j != i and sets.find(i) != sets.find(j) and math.hypot(x - x2, y - y2) <= dist:
+                    sets.union(i, j)
+
+
+def merge(parts: list[Street]) -> Street:
+    """One street from several pieces; the namesakes of the longest piece come first."""
+    if len(parts) == 1:
+        return parts[0]
+    parts = sorted(parts, key=lambda s: -s.length)
+    return Street(
+        id=f"w{min(w for s in parts for w in s.way_ids)}",
+        name=parts[0].name,
+        way_ids=sorted(w for s in parts for w in s.way_ids),
+        lines=[line for s in parts for line in s.lines],
+        cls=min((s.cls for s in parts), key=lambda c: CLASS_RANK.get(c, 9)),
+        etymology=list(dict.fromkeys(q for s in parts for q in s.etymology)),
+        wikidata=sorted({q for s in parts for q in s.wikidata}),
+        length=sum(s.length for s in parts),
+        xy=[line for s in parts for line in s.xy],
+    )

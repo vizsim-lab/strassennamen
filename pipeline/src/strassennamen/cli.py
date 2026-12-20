@@ -39,13 +39,17 @@ def build(
     wikidata_minutes: Annotated[
         float, typer.Option(help="stop the Wikidata queries after this many minutes (0: no limit)")
     ] = 0,
+    wikidata_refresh: Annotated[
+        bool, typer.Option(help="fetch every Wikidata item again (e.g. after new categories)")
+    ] = False,
 ) -> None:
     """OSM -> streets with areas and namesakes (data/interim/<region>/streets.json)."""
     r = load_region(region)
     paths = Paths.for_region(region)
     try:
         lines = build_step.build(r, paths, pbf or _pbf(region, paths), offline=offline,
-                                 wikidata_minutes=wikidata_minutes or None)
+                                 wikidata_minutes=wikidata_minutes or None,
+                                 wikidata_refresh=wikidata_refresh)
     except wikidata.Incomplete as e:
         print(f"ERROR {e}")
         raise typer.Exit(3) from e
