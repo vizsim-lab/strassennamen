@@ -69,6 +69,22 @@ def test_published_state_guards_against_loss(project):
     assert not ok and "missing Süd" in messages[-1]
 
 
+def test_a_new_street_rule_skips_only_the_street_count(project):
+    figures, _ = run(project, tiles=False)
+    older = json.loads(json.dumps(figures))
+    older["streets_version"] = figures["streets_version"] - 1
+    older["counts"]["streets"] = 100
+    ok, messages = compare(figures, older)
+    assert ok and "not checked" in messages[0]
+    older["counts"]["names"] = 100
+    ok, messages = compare(figures, older)
+    assert not ok and messages[1].startswith("LOSS names")
+    del older["streets_version"]  # published before the version existed: rule 1
+    older["counts"]["names"] = figures["counts"]["names"]
+    ok, _ = compare(figures, older)
+    assert ok
+
+
 def test_previous_stats_from_archive(project, tmp_path):
     import tarfile
 
