@@ -4,6 +4,7 @@ import io
 import json
 import time
 import urllib.error
+from dataclasses import replace
 from datetime import date
 
 import pytest
@@ -70,10 +71,10 @@ def qlever_answer(query):
     return None
 
 
-def fake_fetch(asked, fail_for=None, error=None, qlever_down=False, qlever_lacks=()):
+def fake_fetch(asked, fail_for=None, error=None, qlever_down=False, qlever_lacks=(), down=()):
     """asked: (endpoint name, query). fail_for: WDQS fails for queries with this item (500 or
-    `error`); QLever fails for it too. qlever_down: every QLever query fails. qlever_lacks: items
-    QLever does not know (newer than its dump)."""
+    `error`); the QLever endpoints fail for it too. qlever_down: both QLever endpoints fail; down:
+    names of endpoints that fail. qlever_lacks: items the QLever endpoints do not know (yet)."""
     def answer(query):
         if "VALUES ?p" in query:
             return STATEMENTS
@@ -87,7 +88,9 @@ def fake_fetch(asked, fail_for=None, error=None, qlever_down=False, qlever_lacks
 
     def fetch(query, endpoint):
         asked.append((endpoint.name, query))
-        if endpoint is wikidata.QLEVER:
+        if endpoint.name in down:
+            raise urllib.error.URLError(f"{endpoint.name} unreachable")
+        if endpoint.engine == "qlever":
             if qlever_down or (fail_for and f"wd:{fail_for} " in query + " "):
                 raise urllib.error.URLError("QLever unreachable")
             rows = (qlever_answer(query) or answer(query))["results"]["bindings"]
@@ -167,10 +170,10 @@ def test_update_fetches_only_missing_and_stale(tmp_path):
     asked: list[tuple[str, str]] = []
     cache, report = wikidata.update(["Q64", "Q7231", "Q123"], path, today=date(2026, 12, 19),
                                     fetch=fake_fetch(asked), log=lambda _: None)
-    qlever = on(asked, "QLever")
-    assert values(qlever[0]) == ["wd:Q123", "wd:Q7231"]
-    assert len(qlever) == 8 + 2 + 1  # a query per property and sameAs, labels, sitelinks, classes
-    # Q123 is unknown to QLever (missing there): WDQS is asked for it alone
+    fast = on(asked, "WDQS v2")
+    assert values(fast[0]) == ["wd:Q123", "wd:Q7231"] and not on(asked, "QLever")
+    assert len(fast) == 8 + 2 + 1  # a query per property and sameAs, labels, sitelinks, classes
+    # Q123 is unknown there (missing): the old WDQS is asked for it alone
     assert {tuple(values(q)) for q in on(asked, "WDQS")} == {("wd:Q123",)}
     assert cache["Q7231"]["label"] == "Rosa Luxemburg" and cache["Q7231"]["kind"] == "person"
     assert cache["Q7231"]["wiki"] == "https://de.wikipedia.org/wiki/Rosa_Luxemburg"
@@ -178,7 +181,7 @@ def test_update_fetches_only_missing_and_stale(tmp_path):
     assert [json.loads(line)["qid"] for line in path.read_text().splitlines()] == [
         "Q64", "Q123", "Q7231"]
     assert "2 fetched, 1 without result" in report[-2]
-    assert "QLever 1, WDQS 0; 1 with a German Wikipedia article" in report[-1]
+    assert "WDQS v2 1, QLever 0, WDQS 0; 1 with a German Wikipedia article" in report[-1]
 
 
 def test_wdqs_answers_when_qlever_is_down_or_lacks_an_item(tmp_path):
@@ -187,14 +190,14 @@ def test_wdqs_answers_when_qlever_is_down_or_lacks_an_item(tmp_path):
     cache, report = wikidata.update(["Q64", "Q7231"], tmp_path / "a.jsonl", today=today,
                                     fetch=fake_fetch(asked, qlever_down=True), log=lambda _: None)
     assert cache["Q7231"]["kind"] == "person" and cache["Q64"]["kind"] == "place"
-    assert "QLever 0, WDQS 2" in report[-1]
+    assert "WDQS v2 0, QLever 0, WDQS 2" in report[-1]
     assert any("wikibase:label" in q for q in on(asked, "WDQS"))
     asked.clear()
     cache, report = wikidata.update(["Q64", "Q7231"], tmp_path / "b.jsonl", today=today,
                                     fetch=fake_fetch(asked, qlever_lacks=("Q7231",)),
                                     log=lambda _: None)
     assert cache["Q7231"]["label"] == "Rosa Luxemburg"  # newer than QLever's dump: from WDQS
-    assert "QLever 1, WDQS 1" in report[-1]
+    assert "WDQS v2 1, QLever 0, WDQS 1" in report[-1]
 
 
 def test_merged_items_are_followed(tmp_path):
@@ -288,3 +291,31 @@ def test_refresh_fetches_every_item_once(tmp_path):
     assert cache["Q64"]["label"] == "Berlin"  # fetched again although fresh
     first = [values(q) for endpoint, q in asked if "wdt:P21" in q]
     assert first == [["wd:Q64", "wd:Q111"], ["wd:Q7231"]]  # the merge target once, in round 2
+
+
+def test_a_failing_fast_endpoint_is_skipped_for_the_rest_of_the_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(wikidata, "FAST", tuple(replace(e, batch=1) for e in wikidata.FAST))
+    asked: list[tuple[str, str]] = []
+    cache, report = wikidata.update(["Q64", "Q7231"], tmp_path / "wikidata.jsonl",
+                                    today=date(2026, 12, 19), log=lambda _: None,
+                                    fetch=fake_fetch(asked, down=("WDQS v2",)))
+    assert cache["Q64"]["kind"] == "place" and cache["Q7231"]["kind"] == "person"
+    assert len(on(asked, "WDQS v2")) == 1  # its first query failed, then it was left out
+    assert "WDQS v2 0, QLever 2, WDQS 0" in report[-1]
+
+
+def test_fetch_follows_a_moved_endpoint_once(monkeypatch):
+    urls = []
+
+    def urlopen(request, timeout):
+        urls.append(request.full_url)
+        if len(urls) == 1:
+            raise urllib.error.HTTPError(request.full_url, 308, "Permanent Redirect",
+                                         {"Location": "https://new.example/api/wikidata"}, None)
+        return io.BytesIO(b'{"results": {"bindings": []}}')
+
+    monkeypatch.setattr(wikidata.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(wikidata.time, "sleep", lambda _: None)
+    assert wikidata.fetch_sparql("SELECT ?x WHERE {}", wikidata.QLEVER) == {
+        "results": {"bindings": []}}
+    assert urls == [wikidata.QLEVER.url, "https://new.example/api/wikidata"]

@@ -1,12 +1,14 @@
 """Namesakes from Wikidata: item properties fetched in batches via SPARQL and cached.
 
-Two endpoints. QLever (University of Freiburg) answers queries over all of Wikidata in seconds,
-with large batches (2,000 items per query: about 20 queries for Berlin); its data come from the
-weekly RDF dumps and may be a few days old. The Wikidata Query Service (WDQS) is current but slow
-and strict (60 s per query, about 60 s of query time per minute, then 429 with a two-minute wait),
-so it only gets what QLever cannot answer: items QLever does not know yet, and every batch QLever
-fails on. WDQS moves to a new backend in 2026/27 (current endpoint until June 2027); then update
-`WDQS.url`.
+Endpoints, in this order: the new Wikidata Query Service v2 (`WDQS_NEXT`, run by Wikimedia on the
+QLever engine; during the migration at query-next.wikidata.org, later at query.wikidata.org), then
+the QLever team's public endpoint (`QLEVER`, qlever.dev). Both answer queries over all of Wikidata
+in seconds, with large batches (2,000 items per query: about 50 queries for Berlin). An endpoint
+that fails is skipped for the rest of the run. Only what neither can answer – items they do not
+know yet, batches both fail on – goes to the old Blazegraph service (`WDQS`, until June 2027):
+current, but slow and strict (60 s per query, about 60 s of query time per minute, then 429 with a
+two-minute wait). When Wikimedia switches query.wikidata.org to v2, `WDQS_NEXT.url` moves there and
+`WDQS` goes.
 
 The cache `pipeline/cache/wikidata.jsonl` (one line per item, sorted by number) is kept between
 runs as release asset `wikidata.jsonl.gz` (workflow "Build data"). Before a run, the caches of all
@@ -19,8 +21,9 @@ variable. On WDQS, a class hierarchy inside the item query (`OPTIONAL { ?item wd
 ?top . VALUES ?top {...} }`) timed out, most likely because the group was evaluated on its own over
 all instances of the top classes. The kind of an item is therefore found in two steps: its direct
 classes (P31) with the other statements, then the superclasses (P279*) of those classes up to the
-configured top classes. QLever gets the same queries without the WDQS extras (label service, query
-hints, predefined prefixes) and one pattern per property instead of a predicate variable.
+configured top classes. The QLever endpoints get the same queries without the Blazegraph extras
+(label service, query hints, predefined prefixes) and one pattern per property instead of a
+predicate variable.
 
 On WDQS a batch that fails with a server error (500, or a dropped connection) is split in halves,
 down to single items; an item that fails on its own is skipped and fetched again in the next run.
@@ -55,6 +58,7 @@ USER_AGENT = "strassennamen-pipeline/0.1 (https://github.com/vizsim-lab/strassen
 class Endpoint:
     name: str
     url: str
+    engine: str  # "qlever" or "blazegraph": decides the shape of the queries
     batch: int  # items per query
     class_batch: int  # classes per query
     pause: float  # pause after a query: max(1 s, its duration × pause)
@@ -62,10 +66,13 @@ class Endpoint:
     attempts: int  # requests per query (retries on 429, 5xx, network errors)
 
 
-QLEVER = Endpoint("QLever", "https://qlever.cs.uni-freiburg.de/api/wikidata",
+WDQS_NEXT = Endpoint("WDQS v2", "https://query-next.wikidata.org/sparql", "qlever",
+                     batch=2000, class_batch=2000, pause=0.0, timeout=300, attempts=2)
+QLEVER = Endpoint("QLever", "https://qlever.dev/api/wikidata", "qlever",
                   batch=2000, class_batch=2000, pause=0.0, timeout=300, attempts=2)
-WDQS = Endpoint("WDQS", "https://query.wikidata.org/sparql",
+WDQS = Endpoint("WDQS", "https://query.wikidata.org/sparql", "blazegraph",
                 batch=100, class_batch=50, pause=0.5, timeout=120, attempts=4)
+FAST = (WDQS_NEXT, QLEVER)  # tried in this order, WDQS for the rest
 SPREAD_DAYS = 60  # items expire between max_age_days - SPREAD_DAYS and max_age_days
 MAX_FAILED = 20  # items that may fail on their own before the run stops
 LANGUAGES = "de,mul,en"  # label fallback; "mul": labels that are the same in all languages
@@ -137,7 +144,7 @@ def _values(qids: Iterable[str]) -> str:
     return " ".join(f"wd:{q}" for q in qids)
 
 
-# QLever knows no prefixes by itself; WDQS has them predefined and accepts them declared again
+# The QLever endpoints know no prefixes by themselves; Blazegraph accepts them declared again
 _PREFIXES = """PREFIX wd: <http://www.wikidata.org/entity/>
 PREFIX wdt: <http://www.wikidata.org/prop/direct/>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
@@ -156,7 +163,7 @@ def statements_query(qids: Iterable[str]) -> str:
 }}"""
 
 
-# QLever: one query per property – a fixed predicate is scanned only for the given items, a
+# QLever engine: one query per property – a fixed predicate is scanned only for the given items, a
 # predicate variable or a UNION of properties may be evaluated over all of Wikidata first
 STATEMENT_PREDICATES = {**{f"wdt:{p}": field for p, field in PROPERTIES.items()},
                         "owl:sameAs": "redirect"}
@@ -171,7 +178,7 @@ def property_query(qids: Iterable[str], predicate: str) -> str:
 
 def labels_query(qids: Iterable[str], endpoint: Endpoint = WDQS) -> str:
     values = _values(qids)
-    if endpoint is QLEVER:  # no label service: one optional label per language
+    if endpoint.engine == "qlever":  # no label service: one optional label per language
         languages = LANGUAGES.split(",")
         optional = "\n  ".join(
             f'OPTIONAL {{ ?item rdfs:label ?{lang} . FILTER(LANG(?{lang}) = "{lang}") }}'
@@ -193,7 +200,7 @@ def labels_query(qids: Iterable[str], endpoint: Endpoint = WDQS) -> str:
 
 def sitelinks_query(qids: Iterable[str], endpoint: Endpoint = WDQS) -> str:
     """The German Wikipedia article: a plain join from the items, no OPTIONAL."""
-    prefixes = _PREFIXES if endpoint is QLEVER else ""
+    prefixes = _PREFIXES if endpoint.engine == "qlever" else ""
     return f"""{prefixes}SELECT ?item ?article WHERE {{
   VALUES ?item {{ {_values(qids)} }}
   ?article schema:about ?item ; schema:isPartOf <https://de.wikipedia.org/> .
@@ -204,7 +211,7 @@ def classes_query(classes: Iterable[str], tops: Iterable[str], endpoint: Endpoin
     """Which of the top classes each class reaches via subclass of (P279*), itself included.
     On WDQS the optimizer is switched off so the path is walked upwards from the given classes."""
     allowed = ", ".join(f"wd:{q}" for q in tops)
-    prefixes, hint = (_PREFIXES, "") if endpoint is QLEVER else (
+    prefixes, hint = (_PREFIXES, "") if endpoint.engine == "qlever" else (
         "", 'hint:Query hint:optimizer "None" .\n  ')
     return f"""{prefixes}SELECT DISTINCT ?class ?top WHERE {{
   {hint}VALUES ?class {{ {_values(classes)} }}
@@ -316,7 +323,7 @@ def kind_of(classes: Iterable[str], tops: dict[str, set[str]], kinds: dict[str, 
 RETRY_HTTP = (429, 500, 502, 503, 504)
 # the connection dropped or broke off: http.client raises these outside urllib's URLError
 DROPPED = (ConnectionError, http.client.HTTPException, json.JSONDecodeError)
-# anything that makes a QLever batch go to WDQS (HTTPError is a URLError)
+# anything that makes a batch go from a fast endpoint to the next (HTTPError is a URLError)
 QLEVER_ERRORS = (urllib.error.URLError, TimeoutError, *DROPPED)
 
 
@@ -326,10 +333,15 @@ def fetch_sparql(query: str, endpoint: Endpoint = WDQS) -> dict:
     splits the batch or moves it to WDQS. Waits and slow queries are logged."""
     attempts = endpoint.attempts
     body = urllib.parse.urlencode({"query": query}).encode()
-    request = urllib.request.Request(endpoint.url, data=body, headers={
-        "Accept": "application/sparql-results+json",
-        "User-Agent": USER_AGENT,
-    })
+    url = endpoint.url
+
+    def make_request() -> urllib.request.Request:
+        return urllib.request.Request(url, data=body, headers={
+            "Accept": "application/sparql-results+json",
+            "User-Agent": USER_AGENT,
+        })
+
+    request = make_request()
     ids = query.count(" wd:Q")
     for attempt in range(attempts):
         started = time.monotonic()
@@ -341,6 +353,12 @@ def fetch_sparql(query: str, endpoint: Endpoint = WDQS) -> dict:
             time.sleep(max(1.0, took * endpoint.pause))  # stay below the endpoint's budget
             return result
         except urllib.error.HTTPError as e:
+            moved = e.headers.get("Location") if e.headers and e.code in (307, 308) else None
+            if moved and url == endpoint.url:  # urllib does not repeat a POST: follow once
+                url = urllib.parse.urljoin(endpoint.url, moved)
+                _stderr(f"WARNING Wikidata {endpoint.name} moved to {url} – update its URL")
+                request = make_request()
+                continue
             last = attempt == attempts - 1 or (e.code == 500 and attempt >= 1)
             if e.code not in RETRY_HTTP or last:
                 if e.code in (400, 500):
@@ -441,7 +459,7 @@ def update(
     answered: Counter[str] = Counter()  # endpoint name -> items it knew
 
     def items(batch: list[str], endpoint: Endpoint) -> dict:
-        if endpoint is QLEVER:
+        if endpoint.engine == "qlever":
             statements: dict[str, dict[str, list[str]]] = {}
             for predicate, field in STATEMENT_PREDICATES.items():
                 parse_property(fetch(property_query(batch, predicate), endpoint), field, statements)
@@ -462,12 +480,12 @@ def update(
         failed is left out: it is fetched again in the next run."""
         new = sorted({c for it in fresh.values() for c in it.get("classes", [])} - set(class_tops),
                      key=_number)
-        for j in range(0, len(new), QLEVER.class_batch):
-            part = new[j : j + QLEVER.class_batch]
-            try:
-                class_tops.update(classes(part, QLEVER))
-            except QLEVER_ERRORS as e:
-                log(f"Wikidata: QLever failed for {len(part)} classes ({e}) – asking WDQS")
+        for j in range(0, len(new), FAST[0].class_batch):
+            part = new[j : j + FAST[0].class_batch]
+            found = fast(part, classes, "classes")
+            if found is not None:
+                class_tops.update(found)
+            else:
                 for k in range(0, len(part), WDQS.class_batch):
                     class_tops.update(_split_on_timeout(part[k : k + WDQS.class_batch],
                                                         lambda b: classes(b, WDQS),
@@ -482,6 +500,26 @@ def update(
             done.add(qid)
         save_cache(cache_path, cache)
 
+    broken: set[str] = set()  # fast endpoints that failed in this run
+
+    def fast(batch: list[str], run: Callable[[list[str], Endpoint], dict], what: str
+             ) -> dict | None:
+        """The first fast endpoint that answers; None if all fail."""
+        for endpoint in FAST:
+            if endpoint.name in broken:
+                continue
+            try:
+                got = run(batch, endpoint)
+            except QLEVER_ERRORS as e:
+                broken.add(endpoint.name)
+                log(f"Wikidata: {endpoint.name} failed for {len(batch)} {what} ({e}) – "
+                    "skipped from now on")
+                continue
+            if what == "items":
+                answered[endpoint.name] += sum(1 for it in got.values() if not it.get("missing"))
+            return got
+        return None
+
     def incomplete() -> Incomplete:
         left = sum(1 for q in wanted if stale(q))
         return Incomplete(f"Wikidata: time is up, {left} of {len(wanted)} items not fetched yet – "
@@ -491,17 +529,12 @@ def update(
         return deadline is not None and time.monotonic() > deadline
 
     for _round in range(3):  # later rounds: targets of merged items
-        for i in range(0, len(todo), QLEVER.batch):
+        for i in range(0, len(todo), FAST[0].batch):
             if time_is_up():
                 raise incomplete()
-            batch = todo[i : i + QLEVER.batch]
-            try:
-                fresh = items(batch, QLEVER)
-            except QLEVER_ERRORS as e:
-                log(f"Wikidata: QLever failed for {len(batch)} items ({e}) – asking WDQS")
-                fresh = {}
-            answered["QLever"] += sum(1 for it in fresh.values() if not it.get("missing"))
-            # WDQS: what QLever does not know (newer than its dump) or failed on
+            batch = todo[i : i + FAST[0].batch]
+            fresh = fast(batch, items, "items") or {}
+            # WDQS: what the fast endpoints do not know (yet) or failed on
             rest = [q for q in batch if q not in fresh or fresh[q].get("missing")]
             for j in range(0, len(rest), WDQS.batch):
                 if time_is_up():
@@ -509,12 +542,12 @@ def update(
                     raise incomplete()
                 got = _split_on_timeout(rest[j : j + WDQS.batch], lambda b: items(b, WDQS),
                                         failed, log)
-                answered["WDQS"] += sum(1 for it in got.values() if not it.get("missing"))
+                answered[WDQS.name] += sum(1 for it in got.values() if not it.get("missing"))
                 fresh.update(got)
             for q in failed:
                 fresh.pop(q, None)
             store(fresh)
-            log(f"Wikidata: {min(i + QLEVER.batch, len(todo))}/{len(todo)} fetched")
+            log(f"Wikidata: {min(i + FAST[0].batch, len(todo))}/{len(todo)} fetched")
         targets = {cache[q]["redirect"] for q in todo if "redirect" in cache.get(q, {})}
         todo = sorted((t for t in targets if stale(t)), key=_number)
         if not todo:
@@ -525,8 +558,8 @@ def update(
     wiki = sum(1 for q in fetched if cache[q].get("wiki"))
     report.append(f"Wikidata: {len(fetched)} fetched, {missing} without result, "
                   f"{merged} merged into another item")
-    report.append(f"Wikidata: answered by QLever {answered['QLever']}, WDQS {answered['WDQS']}; "
-                  f"{wiki} with a German Wikipedia article")
+    by = ", ".join(f"{e.name} {answered[e.name]}" for e in (*FAST, WDQS))
+    report.append(f"Wikidata: answered by {by}; {wiki} with a German Wikipedia article")
     if failed:
         report.append(f"WARNING Wikidata: {len(failed)} items failed and were skipped "
                       f"({', '.join(failed[:10])}) – fetched again in the next run")

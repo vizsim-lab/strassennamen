@@ -53,10 +53,10 @@ Geofabrik extract ─ osmium tags-filter ─ pyosmium ─ streets ─ areas ─ 
   merges ways into streets and assigns areas and namesakes, `site` writes the map data to
   `public/data/` and compares them with the published state. Config in `pipeline/config/`
   (regions, road classes, generic parts, namesake categories).
-- **Namesakes** come from [QLever](https://qlever.cs.uni-freiburg.de/wikidata) (all of Wikidata
-  from the weekly dumps, fast: one run for Berlin needs about 50 queries); the Wikidata Query
-  Service only answers what QLever does not know yet or fails on. Results are cached for 4–6
-  months and shared between all regions.
+- **Namesakes** come from Wikidata via [QLever](https://qlever.dev) – Wikimedia's new query
+  service v2 runs on it, the QLever team's own endpoint is the second choice; fast: one run for
+  Berlin needs about 50 queries. The old Wikidata Query Service only answers what they do not know
+  yet or fail on. Results are cached for 4–6 months and shared between all regions.
 - **Map data** are not in git: the workflow "Build data" publishes them as release asset
   `data-<region>.tar.gz` (release `data-<region>`). If streets or names drop by more than 2 % or an
   area disappears, nothing is published ("LOSS") and the site keeps its state.

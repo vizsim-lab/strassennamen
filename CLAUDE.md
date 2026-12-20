@@ -46,15 +46,17 @@ Overview for people: `README.md`. This file = the rules that apply in every sess
   there; missing values stay missing ("unbekannt"). Categories such as political orientation need a
   documented rule and source per person before they appear in the map – propose them, do not
   derive them ad hoc.
-- **Wikidata:** QLever first (fast, data from the weekly dumps; one query per property, 2,000 items
-  per query), WDQS only for what QLever does not know or fails on (current, but slow and strict:
-  100 items per query, a pause of half the query's duration, retries on 429/5xx with
-  `Retry-After`, batches split on timeouts). Queries start from `VALUES ?item` (never a `VALUES`
-  inside an `OPTIONAL`: that timed out on WDQS). The User-Agent names the repo. Items are cached
-  and refreshed after 120–180 days (spread by item number). Every data run starts from the caches
-  of all releases merged (`strassennamen merge-cache`) and keeps its cache in its release even
-  when it fails; `--wikidata-minutes` stops in time for that. WDQS gets a new backend in 2026/27
-  (current endpoint until June 2027): then update `WDQS.url` in `wikidata.py`.
+- **Wikidata:** the QLever endpoints first – Wikimedia's new WDQS v2 (`WDQS_NEXT`,
+  query-next.wikidata.org), then the QLever team's qlever.dev – one query per property, 2,000 items
+  per query; a failing endpoint is skipped for the rest of the run. The old Blazegraph WDQS (until
+  June 2027) only gets what they do not know or fail on: 100 items per query, a pause of half the
+  query's duration, retries on 429/5xx with `Retry-After`, batches split on timeouts. Queries start
+  from `VALUES ?item` (never a `VALUES` inside an `OPTIONAL`: that timed out on Blazegraph). The
+  User-Agent names the repo. Items are cached and refreshed after 120–180 days (spread by item
+  number); `--wikidata-refresh` fetches all again. Every data run starts from the caches of all
+  releases merged (`strassennamen merge-cache`) and keeps its cache in its release even when it
+  fails; `--wikidata-minutes` stops in time for that. When query.wikidata.org switches to v2,
+  move `WDQS_NEXT.url` there and drop `WDQS` (`wikidata.py`).
 - **Licences:** OSM data ODbL (attribution "© OpenStreetMap-Mitwirkende" in the map), Wikidata CC0.
   Do not add sources without a licence that allows publishing.
 
