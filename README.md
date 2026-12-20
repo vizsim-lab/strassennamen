@@ -26,8 +26,9 @@ German states follow once the pipeline has proven itself.
 ## Terms
 
 - **Street** (Straßenzug): all OSM ways with the same name that touch or lie at most 50 m apart
-  (dual carriageways, gaps at squares and bridges). One name can have several streets, in
-  different districts or in the same one.
+  (dual carriageways, gaps at squares and bridges), and pieces with the same name in the same
+  Ortsteil up to 1 km apart (a street interrupted by a square or a junction). One name can have
+  several streets, in different Ortsteile.
 - A street belongs to the region if at least half of its length lies inside its boundary, and to
   the district and locality with the largest share of its length.
 - **Counts** include roads, streets and squares. Named footways, paths and park ways are on the
@@ -52,6 +53,10 @@ Geofabrik extract ─ osmium tags-filter ─ pyosmium ─ streets ─ areas ─ 
   merges ways into streets and assigns areas and namesakes, `site` writes the map data to
   `public/data/` and compares them with the published state. Config in `pipeline/config/`
   (regions, road classes, generic parts, namesake categories).
+- **Namesakes** come from [QLever](https://qlever.cs.uni-freiburg.de/wikidata) (all of Wikidata
+  from the weekly dumps, fast: one run for Berlin needs about 50 queries); the Wikidata Query
+  Service only answers what QLever does not know yet or fails on. Results are cached for 4–6
+  months and shared between all regions.
 - **Map data** are not in git: the workflow "Build data" publishes them as release asset
   `data-<region>.tar.gz` (release `data-<region>`). If streets or names drop by more than 2 % or an
   area disappears, nothing is published ("LOSS") and the site keeps its state.

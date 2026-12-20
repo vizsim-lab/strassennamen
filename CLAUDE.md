@@ -27,7 +27,10 @@ Overview for people: `README.md`. This file = the rules that apply in every sess
 - **Never bypass the loss check** (`pipeline/src/strassennamen/check.py`): if streets or names drop
   by more than 2 % or an area disappears, `strassennamen site` exits with 2 and the workflow
   publishes nothing. Find the cause (OSM edit, boundary, pipeline change) instead of raising the
-  threshold. A preview run on a branch (pre-release `preview-<branch>`) is the place to try.
+  threshold. A preview run on a branch (pre-release `preview-<branch>`) is the place to try. The
+  one deliberate exception: a change of what counts as a street bumps `STREETS_VERSION` in
+  `site.py` (in the same PR); the next comparison then skips the street count, names and areas are
+  still compared.
 - **One search normalisation:** `names.search_form` (Python) and `searchForm` (`src/data/search.ts`)
   must give the same result. Both test suites read `tests/cases/search_form.json`; add cases there.
 - **Data format:** `VERSION` in `pipeline/src/strassennamen/site.py` and `DATA_VERSION` in
@@ -43,18 +46,23 @@ Overview for people: `README.md`. This file = the rules that apply in every sess
   there; missing values stay missing ("unbekannt"). Categories such as political orientation need a
   documented rule and source per person before they appear in the map – propose them, do not
   derive them ad hoc.
-- **Wikidata etiquette:** the pipeline's User-Agent names the repo, queries are batched
-  (`BATCH` in `wikidata.py`), start from `VALUES ?item` (never a `VALUES` inside an `OPTIONAL`:
-  that timed out), pause for half their duration, are retried on 429/5xx with `Retry-After`, and
-  are cached; items are refreshed after 120–180 days (spread by item number). Every data run
-  starts from the caches of all releases merged (`strassennamen merge-cache`) and keeps its cache
-  in its release even when it fails; `--wikidata-minutes` stops in time for that.
+- **Wikidata:** QLever first (fast, data from the weekly dumps; one query per property, 2,000 items
+  per query), WDQS only for what QLever does not know or fails on (current, but slow and strict:
+  100 items per query, a pause of half the query's duration, retries on 429/5xx with
+  `Retry-After`, batches split on timeouts). Queries start from `VALUES ?item` (never a `VALUES`
+  inside an `OPTIONAL`: that timed out on WDQS). The User-Agent names the repo. Items are cached
+  and refreshed after 120–180 days (spread by item number). Every data run starts from the caches
+  of all releases merged (`strassennamen merge-cache`) and keeps its cache in its release even
+  when it fails; `--wikidata-minutes` stops in time for that. WDQS gets a new backend in 2026/27
+  (current endpoint until June 2027): then update `WDQS.url` in `wikidata.py`.
 - **Licences:** OSM data ODbL (attribution "© OpenStreetMap-Mitwirkende" in the map), Wikidata CC0.
   Do not add sources without a licence that allows publishing.
 
 ## Definitions
 - **Street** (Straßenzug): ways with the same name connected by shared nodes or at most `gap_m`
-  (50 m) apart. Id `w<smallest way id>`.
+  (50 m) apart; then pieces with the same name in the same area of the finest level (Ortsteil) at
+  most `merge_m` (1,000 m) apart – a street interrupted by a square, a junction or a gap in the OSM
+  data. Paths and streets never join. Id `w<smallest way id>`. Rule version: `STREETS_VERSION`.
 - A street belongs to the region if at least `min_share` (50 %) of its length lies inside the
   outer boundary; its district/locality is the area with the largest share of its length.
 - **Counts** (how often a name occurs) exclude the class `path` (footways, park ways, tracks).
