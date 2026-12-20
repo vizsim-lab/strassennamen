@@ -44,7 +44,11 @@ Overview for people: `README.md`. This file = the rules that apply in every sess
   documented rule and source per person before they appear in the map – propose them, do not
   derive them ad hoc.
 - **Wikidata etiquette:** the pipeline's User-Agent names the repo, queries are batched
-  (`BATCH` in `wikidata.py`), retried on 429/5xx with `Retry-After`, and cached for 180 days.
+  (`BATCH` in `wikidata.py`), start from `VALUES ?item` (never a `VALUES` inside an `OPTIONAL`:
+  that timed out), pause for half their duration, are retried on 429/5xx with `Retry-After`, and
+  are cached; items are refreshed after 120–180 days (spread by item number). Every data run
+  starts from the caches of all releases merged (`strassennamen merge-cache`) and keeps its cache
+  in its release even when it fails; `--wikidata-minutes` stops in time for that.
 - **Licences:** OSM data ODbL (attribution "© OpenStreetMap-Mitwirkende" in the map), Wikidata CC0.
   Do not add sources without a licence that allows publishing.
 

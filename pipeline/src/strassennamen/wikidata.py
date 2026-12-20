@@ -1,8 +1,10 @@
 """Namesakes from Wikidata: item properties fetched in batches via SPARQL and cached.
 
 The cache `pipeline/cache/wikidata.jsonl` (one line per item, sorted by number) is kept between
-runs as release asset `wikidata.jsonl.gz` (workflow "Build data"); a run only queries new items and
-items older than `max_age_days`.
+runs as release asset `wikidata.jsonl.gz` (workflow "Build data"). Before a run, the caches of all
+releases (regions, previews) are merged, per item the most recently fetched entry
+(`merge_caches`), so a region or a branch never fetches what another run already has. A run only
+queries new items and items older than `max_age_days`.
 
 Query shape matters on the public endpoint (60 s per query): every query starts from
 `VALUES ?item` and only uses patterns that are evaluated from that bound variable. The first
@@ -26,6 +28,7 @@ the cache keeps what was fetched, and `Incomplete` tells the caller to run again
 
 from __future__ import annotations
 
+import gzip
 import http.client
 import json
 import re
@@ -74,11 +77,27 @@ def _number(qid: str) -> int:
 
 
 def load_cache(path: Path) -> dict[str, dict]:
+    """JSONL, or gzip-compressed JSONL when the name ends in .gz."""
     if not path.exists():
         return {}
-    lines = path.read_text(encoding="utf-8").splitlines()
+    if path.suffix == ".gz":
+        with gzip.open(path, "rt", encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    else:
+        lines = path.read_text(encoding="utf-8").splitlines()
     items = (json.loads(line) for line in lines if line.strip())
     return {item["qid"]: item for item in items}
+
+
+def merge_caches(paths: Iterable[Path]) -> dict[str, dict]:
+    """Union of several caches; per item the most recently fetched entry."""
+    merged: dict[str, dict] = {}
+    for path in paths:
+        for qid, item in load_cache(path).items():
+            old = merged.get(qid)
+            if old is None or item.get("fetched", "") > old.get("fetched", ""):
+                merged[qid] = item
+    return merged
 
 
 def save_cache(path: Path, cache: dict[str, dict]) -> None:

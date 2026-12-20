@@ -1,3 +1,4 @@
+import gzip
 import http.client
 import io
 import json
@@ -194,3 +195,14 @@ def test_refreshes_are_spread_by_item_number(tmp_path):
                     log=lambda _: None)
     # Q60: 60 % 60 = 0 -> kept for 180 days; Q119: 119 % 60 = 59 -> after 121 days
     assert values(asked[0]) == ["wd:Q119"]
+
+
+def test_merge_keeps_the_newest_entry_per_item(tmp_path):
+    older = tmp_path / "a.jsonl"
+    wikidata.save_cache(older, {"Q1": {"qid": "Q1", "label": "old", "fetched": "2026-01-01"},
+                                "Q2": {"qid": "Q2", "label": "only here", "fetched": "2026-01-01"}})
+    newer = tmp_path / "b.jsonl.gz"
+    with gzip.open(newer, "wt", encoding="utf-8") as f:
+        f.write(json.dumps({"qid": "Q1", "label": "new", "fetched": "2026-12-01"}) + "\n")
+    merged = wikidata.merge_caches([newer, older, tmp_path / "missing.jsonl"])
+    assert merged["Q1"]["label"] == "new" and merged["Q2"]["label"] == "only here"
