@@ -1,7 +1,8 @@
 # Regions of the street name map. The key is the region code (file names, release `data-<code>`,
 # folder public/data/<code>/).
 #
-# pbf:           raw data (Geofabrik extract); downloaded again only when it has changed.
+# pbf:           raw data (Geofabrik extract); "Build data" keeps a copy in the release and
+#                downloads again only when its data are 28 days old (and changed).
 # boundary:      outer boundary of the region (OSM relation, boundary=administrative). Streets with
 #                less than `min_share` of their length inside are dropped.
 # levels:        areas each street is assigned to, by the largest share of its length. `title` is the
