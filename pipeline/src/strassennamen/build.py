@@ -31,12 +31,12 @@ def _bbox(street: Street) -> list[float]:
 
 
 def _join_pieces(kept: list[tuple[Street, Assignment]], field: str, merge_m: float
-                 ) -> tuple[list[tuple[Street, Assignment]], int]:
+                 ) -> tuple[list[tuple[Street, Assignment]], int, int]:
     """Pieces of one street in the same area of the finest level -> one street; its areas are
     those of the longest piece, its share inside the region the length-weighted mean."""
     groups = join_pieces([s for s, _ in kept], [a.areas.get(field) for _, a in kept], merge_m)
     out: list[tuple[Street, Assignment]] = []
-    joined = 0
+    joined = streets = 0
     for idx in groups:
         parts = [kept[i] for i in idx]
         if len(parts) == 1:
@@ -47,8 +47,9 @@ def _join_pieces(kept: list[tuple[Street, Assignment]], field: str, merge_m: flo
         share = sum(s.length * a.share for s, a in parts) / max(street.length, 1e-9)
         out.append((street, Assignment(share=share, areas=dict(longest[1].areas))))
         joined += len(parts)
+        streets += 1
     out.sort(key=lambda p: (p[0].name, p[0].id))
-    return out, joined
+    return out, joined, streets
 
 
 def build(region: Region, paths: Paths, pbf: Path, *, offline: bool = False,
@@ -84,9 +85,10 @@ def build(region: Region, paths: Paths, pbf: Path, *, offline: bool = False,
             outside += 1
     report.append(f"Streets: {len(kept)} (outside the boundary: {outside})")
     if region.levels and region.merge_m > 0:
-        kept, joined = _join_pieces(kept, region.levels[-1].field, region.merge_m)
+        kept, pieces, joined = _join_pieces(kept, region.levels[-1].field, region.merge_m)
         report.append(f"Joined pieces of one street (same name and {region.levels[-1].field}, "
-                      f"up to {region.merge_m:.0f} m apart): {joined} -> {len(kept)} streets")
+                      f"up to {region.merge_m:.0f} m apart): {pieces} pieces into {joined} "
+                      f"streets, {len(kept)} streets in all")
 
     # Namesakes: OSM tag name:etymology:wikidata, else "named after" (P138) of the street's item
     self_refs: list[str] = []
